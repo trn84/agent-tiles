@@ -1,0 +1,814 @@
+#!/usr/bin/env node
+// tessera (agent-tiles) – local live dashboard for all Claude Code sessions, their subagents and workflows.
+// Receives OpenTelemetry (OTLP/HTTP, JSON) directly from Claude Code and shows every agent as a tile:
+// prompt, tool calls, terminal output, response text – grouped by project (git repo) and session.
+// No dependencies, Node >= 18 only.
+
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const fsp = require('fs/promises');
+const path = require('path');
+const os = require('os');
+const zlib = require('zlib');
+const { execFile } = require('child_process');
+
+const PORT = parseInt(process.env.PORT || '4318', 10);
+const HOST = process.env.HOST || '127.0.0.1';
+const HOME = os.homedir();
+const DEFAULT_DIR = path.join(HOME, '.claude');               // default config dir (no CLAUDE_CONFIG_DIR)
+const BASE = path.join(HOME, '.claude-agent-tiles');
+const ACCOUNTS_FILE = path.join(BASE, 'accounts.json');
+const ACTIVE_FILE = path.join(BASE, 'active');
+const LIMITS_FILE = path.join(BASE, 'limits.json'); // last known usage limits per account, survives restarts
+const BODIES_DIR = path.resolve(process.env.BODIES_DIR || path.join(os.homedir(), '.claude-agent-tiles', 'bodies'));
+const KEEP_BODIES = process.env.KEEP_BODIES === '1';
+const CLAUDE_BIN = process.env.CLAUDE_BIN || 'claude';
+const POLL_SESSIONS = process.env.POLL_SESSIONS !== '0';   // "claude agents --json" for live status
+const MAX_FEED = 300;            // entries kept per agent
+const MAX_OUTPUT = 16 * 1024;    // stored output per tool call
+const TILE_FEED = 80;            // default entries per tile in the live stream (client may ask for 10..MAX_FEED)
+const TILE_OUTPUT = 1600;        // output chars per entry in the live stream
+const MAX_AGENTS = 2000;
+const FORGET_AFTER_MS = 12 * 3600 * 1000; // forget quiet sessions after 12 h
+
+// ---------------------------------------------------------------- State
+const sessions = new Map(); // sessionId -> session
+const runs = new Map();     // runKey -> run
+const agents = new Map();   // agentKey -> agent
+const byAgentId = new Map();// agent_id -> agentKey (for spans without session.id)
+const dirty = new Set();
+let dirtyMeta = false;
+const stats = { logs: 0, spans: 0, lastIngest: 0, protobufWarned: false, poll: 'off' };
+
+const now = () => Date.now();
+
+function attrsToObj(list) {
+  const o = {};
+  if (!Array.isArray(list)) return o;
+  for (const a of list) o[a.key] = anyValue(a.value);
+  return o;
+}
+function anyValue(v) {
+  if (!v || typeof v !== 'object') return v;
+  if ('stringValue' in v) return v.stringValue;
+  if ('intValue' in v) return Number(v.intValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('boolValue' in v) return v.boolValue;
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(anyValue);
+  if ('kvlistValue' in v) return attrsToObj(v.kvlistValue.values);
+  if ('bytesValue' in v) return v.bytesValue;
+  return undefined;
+}
+const nanoToMs = (n) => { try { return n ? Number(BigInt(String(n)) / 1000000n) : 0; } catch { return 0; } };
+
+// ---------------------------------------------------------------- Sessions & projects
+function getSession(id, ts) {
+  if (!id) id = 'unknown';
+  let s = sessions.get(id);
+  if (!s) {
+    s = { id, cwd: null, gitRoot: null, branch: null, projectKey: null, projectName: null,
+          firstSeen: ts, lastSeen: ts, telemetry: false, live: null, liveAt: 0, lastResolve: 0, firstPrompt: null,
+          name: null, email: null, model: null, ctxPct: null, accountDir: null };
+    sessions.set(id, s);
+    dirtyMeta = true;
+  }
+  if (ts > s.lastSeen) s.lastSeen = ts;
+  if (!s.cwd) resolveSession(s);
+  return s;
+}
+
+function setCwd(s, cwd, branch) {
+  if (!cwd || s.cwd === cwd) { if (branch && !s.branch) { s.branch = branch; dirtyMeta = true; } return; }
+  s.cwd = cwd;
+  s.gitRoot = findGitRoot(cwd);
+  const root = s.gitRoot || cwd;
+  s.projectKey = root;
+  s.projectName = path.basename(root) || root;
+  s.branch = readBranch(s.gitRoot) || branch || s.branch;
+  dirtyMeta = true;
+}
+
+function findGitRoot(dir) {
+  try {
+    let d = path.resolve(dir);
+    for (let i = 0; i < 40; i++) {
+      if (fs.existsSync(path.join(d, '.git'))) return d;
+      const up = path.dirname(d);
+      if (up === d) return null;
+      d = up;
+    }
+  } catch { /* unreachable */ }
+  return null;
+}
+function readBranch(root) {
+  if (!root) return null;
+  try {
+    const head = fs.readFileSync(path.join(root, '.git', 'HEAD'), 'utf8').trim();
+    const m = head.match(/^ref: refs\/heads\/(.+)$/);
+    return m ? m[1] : head.slice(0, 8);
+  } catch { return null; }
+}
+
+// ---------------------------------------------------------------- Accounts (one config dir per account)
+// Registry: ~/.claude-agent-tiles/accounts.json  [{ dir, label }]
+// Active account: ~/.claude-agent-tiles/active (a path) – the shell function claude() reads it on start.
+const accounts = new Map(); // dir -> { dir, label, auth, limits, configured, lastUsed }
+const sameDir = (a, b) => path.resolve(a) === path.resolve(b);
+function envFor(dir) {
+  const e = { ...process.env };
+  if (sameDir(dir, DEFAULT_DIR)) delete e.CLAUDE_CONFIG_DIR; else e.CLAUDE_CONFIG_DIR = dir;
+  return e;
+}
+function readJson(f, d) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } }
+function writeJsonAtomic(f, obj) { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = f + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(obj, null, 2)); fs.renameSync(tmp, f); }
+function labelFor(dir) {
+  if (sameDir(dir, DEFAULT_DIR)) return 'Default';
+  const b = path.basename(dir).replace(/^\.?claude[-_.]?/i, '');
+  return b || path.basename(dir);
+}
+function discoverDirs() {
+  const out = [DEFAULT_DIR];
+  try {
+    for (const name of fs.readdirSync(HOME)) {
+      if (!/^\.claude[-_.]/i.test(name) || /agent-tiles/.test(name)) continue;
+      const d = path.join(HOME, name);
+      try {
+        if (!fs.statSync(d).isDirectory()) continue;
+        if (['settings.json', '.claude.json', 'projects', '.credentials.json'].some((x) => fs.existsSync(path.join(d, x)))) out.push(d);
+      } catch { /* ignore */ }
+    }
+  } catch { /* ignore */ }
+  return out;
+}
+function isConfigured(dir) {
+  const st = readJson(path.join(dir, 'settings.json'), {});
+  return st?.env?.OTEL_EXPORTER_OTLP_ENDPOINT === `http://127.0.0.1:${PORT}`;
+}
+function hasOurStatusLine(dir) {
+  const sl = readJson(path.join(dir, 'settings.json'), {})?.statusLine;
+  return !!(sl && typeof sl.command === 'string' && sl.command.includes('statusline.js') && sl.command.includes('.claude-agent-tiles'));
+}
+// Limits only arrive via the status line (terminal sessions), so keep the last known values on disk.
+const savedLimits = (() => { const o = readJson(LIMITS_FILE, {}); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; })();
+let limitsTimer = null;
+function saveLimits() {
+  if (limitsTimer) { clearTimeout(limitsTimer); limitsTimer = null; }
+  const out = {};
+  for (const a of accounts.values()) if (a.limits) out[a.dir] = a.limits;
+  try { writeJsonAtomic(LIMITS_FILE, out); } catch { /* read-only */ }
+}
+function scheduleSaveLimits() { if (!limitsTimer) limitsTimer = setTimeout(saveLimits, 5000); }
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { if (limitsTimer) saveLimits(); process.exit(0); });
+function loadAccounts() {
+  let reg = readJson(ACCOUNTS_FILE, []);
+  if (!Array.isArray(reg)) reg = [];
+  let changed = false;
+  for (const d of discoverDirs()) if (!reg.some((r) => sameDir(r.dir, d))) { reg.push({ dir: d, label: labelFor(d) }); changed = true; }
+  if (changed) { try { writeJsonAtomic(ACCOUNTS_FILE, reg); } catch { /* read-only */ } }
+  const seen = new Set();
+  for (const r of reg) {
+    const dir = path.resolve(r.dir); seen.add(dir);
+    const a = accounts.get(dir) || { dir, auth: null, limits: savedLimits[dir] || null, lastUsed: 0 };
+    a.label = r.label || labelFor(dir);
+    a.configured = isConfigured(dir); a.statusLine = hasOurStatusLine(dir);
+    a.exists = fs.existsSync(dir);
+    accounts.set(dir, a);
+  }
+  for (const d of [...accounts.keys()]) if (!seen.has(d)) accounts.delete(d);
+  dirtyMeta = true;
+}
+function saveRegistry() {
+  writeJsonAtomic(ACCOUNTS_FILE, [...accounts.values()].map((a) => ({ dir: a.dir, label: a.label })));
+}
+function activeDir() {
+  try { const d = fs.readFileSync(ACTIVE_FILE, 'utf8').trim(); if (d) return path.resolve(d); } catch { /* none */ }
+  return DEFAULT_DIR;
+}
+function accountFor(dir) { return dir ? accounts.get(path.resolve(dir)) || null : null; }
+function accountByEmail(email) { for (const a of accounts.values()) if (a.auth?.email && a.auth.email === email) return a; return null; }
+
+function pollAuth(a) {
+  execFile(CLAUDE_BIN, ['auth', 'status', '--json'], { env: envFor(a.dir), timeout: 15000, windowsHide: true, shell: process.platform === 'win32' }, (err, stdout) => {
+    if (!stdout || !stdout.trim()) return; // a non-zero exit code means e.g. "not logged in" – the JSON still arrives
+    try {
+      const d = JSON.parse(stdout);
+      const next = { loggedIn: !!d.loggedIn, method: d.authMethod || null, email: d.email || d.account?.email || null,
+        org: d.orgName || d.organizationName || d.organization?.name || null,
+        plan: d.subscriptionType || d.subscription || d.plan || null, provider: d.apiProvider || null };
+      if (JSON.stringify(next) !== JSON.stringify(a.auth)) { a.auth = next; dirtyMeta = true; }
+    } catch { /* unknown format */ }
+  });
+}
+function pollAllAuth() { for (const a of accounts.values()) if (a.exists) pollAuth(a); }
+loadAccounts();
+setInterval(loadAccounts, 30000);
+if (POLL_SESSIONS) { setInterval(pollAllAuth, 60000); setTimeout(pollAllAuth, 300); }
+let lastActive = activeDir();
+setInterval(() => { const d = activeDir(); if (d !== lastActive) { lastActive = d; dirtyMeta = true; } }, 2000);
+
+// Claude Code writes <config-dir>/projects/<folder>/<session-id>.jsonl per session, each line with "cwd".
+// (Internal format – so it is only used to find the working directory, with fallbacks.)
+const projectDirsCache = new Map(); // configDir -> { at, list }
+async function resolveSession(s) {
+  if ((s.cwd && s.accountDir) || s.id === 'unknown' || now() - s.lastResolve < 4000) return;
+  s.lastResolve = now();
+  try {
+    for (const acc of accounts.values()) {
+      const pdir = path.join(acc.dir, 'projects');
+      let c = projectDirsCache.get(acc.dir);
+      if (!c || now() - c.at > 10000) { c = { at: now(), list: await fsp.readdir(pdir).catch(() => []) }; projectDirsCache.set(acc.dir, c); }
+      for (const dir of c.list) {
+        const f = path.join(pdir, dir, s.id + '.jsonl');
+        let fh;
+        try { fh = await fsp.open(f, 'r'); } catch { continue; }
+        try {
+          if (!s.accountDir) { s.accountDir = acc.dir; dirtyMeta = true; }
+          if (s.cwd) return;
+          const buf = Buffer.alloc(256 * 1024);
+          const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+          for (const line of buf.slice(0, bytesRead).toString('utf8').split('\n')) {
+            const m = line.match(/"cwd":"((?:[^"\\]|\\.)*)"/);
+            if (m) {
+              const b = line.match(/"gitBranch":"((?:[^"\\]|\\.)*)"/);
+              setCwd(s, JSON.parse('"' + m[1] + '"'), b ? JSON.parse('"' + b[1] + '"') : null);
+              return;
+            }
+          }
+        } finally { await fh.close(); }
+      }
+    }
+  } catch { /* retry later */ }
+}
+setInterval(() => { for (const s of sessions.values()) if (!s.cwd || !s.accountDir) resolveSession(s); }, 5000);
+
+// Live status via "claude agents --json" (documented interface) – per config dir.
+// Polled: the default account, the active account and accounts with sessions in the last hour.
+const pollBusy = new Set();
+const liveSeen = new Map(); // dir -> time of the last successful poll
+function pollLiveFor(dir) {
+  if (pollBusy.has(dir)) return;
+  pollBusy.add(dir);
+  execFile(CLAUDE_BIN, ['agents', '--json'], { env: envFor(dir), timeout: 15000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: process.platform === 'win32' }, (err, stdout) => {
+    pollBusy.delete(dir);
+    if (err) { if (sameDir(dir, DEFAULT_DIR)) stats.poll = err.code === 'ENOENT' ? 'claude not found' : 'error'; return; }
+    let list;
+    try { list = JSON.parse(stdout); } catch { return; }
+    stats.poll = 'on';
+    if ((Array.isArray(list) ? list : []).some((e) => e.kind === 'interactive')) stats.pollInteractive = true;
+    const t = now(); liveSeen.set(dir, t);
+    for (const e of Array.isArray(list) ? list : []) {
+      if (!e.sessionId) continue;
+      const s = getSession(e.sessionId, Math.min(t, e.startedAt || t));
+      s.lastSeen = Math.max(s.lastSeen, e.startedAt || 0);
+      s.live = { status: e.status || null, state: e.state || null, waitingFor: e.waitingFor || null,
+                 kind: e.kind || null, name: e.name || null, pid: e.pid || null, startedAt: e.startedAt || null };
+      s.liveAt = t; s.liveDir = dir;
+      if (!s.accountDir) s.accountDir = dir;
+      if (e.cwd) setCwd(s, e.cwd, null);
+      dirtyMeta = true;
+    }
+    for (const s of sessions.values()) if (s.live && s.liveDir === dir && s.liveAt !== t) { s.live = null; dirtyMeta = true; }
+  });
+}
+function pollLive() {
+  if (!POLL_SESSIONS) return;
+  const dirs = new Set([DEFAULT_DIR, activeDir()]);
+  for (const s of sessions.values()) if (s.accountDir && now() - s.lastSeen < 3600000) dirs.add(path.resolve(s.accountDir));
+  let i = 0;
+  for (const d of dirs) if (accounts.has(d) || sameDir(d, DEFAULT_DIR)) setTimeout(() => pollLiveFor(d), 400 * i++);
+}
+if (POLL_SESSIONS) { setInterval(pollLive, 6000); setTimeout(pollLive, 500); }
+
+// Data from the status line (statusline.js): limits per account, session name, context, project dir
+function ingestStatusline(d, configDir) {
+  const t = now();
+  const dir = path.resolve(configDir || DEFAULT_DIR);
+  if (d.session_id) {
+    const s = getSession(d.session_id, t);
+    s.accountDir = dir;
+    const wd = d.workspace?.project_dir || d.workspace?.current_dir || d.cwd;
+    if (wd) setCwd(s, wd, null);
+    if (d.session_name) s.name = d.session_name;
+    if (d.model?.display_name) s.model = d.model.display_name;
+    if (d.context_window?.used_percentage != null) s.ctxPct = d.context_window.used_percentage;
+  }
+  const a = accountFor(dir);
+  if (a) a.lastUsed = t;
+  const rl = d.rate_limits;
+  if (a && rl && (rl.five_hour || rl.seven_day || rl.spend_limit)) {
+    const w = (x) => (x && x.used_percentage != null ? { pct: Number(x.used_percentage), resetsAt: x.resets_at ? x.resets_at * 1000 : null,
+      usedUsd: x.used_usd ?? null, limitUsd: x.limit_usd ?? null, period: x.period ?? null } : null);
+    a.limits = { fiveHour: w(rl.five_hour), sevenDay: w(rl.seven_day), spend: w(rl.spend_limit), at: t, sessionId: d.session_id || null };
+    scheduleSaveLimits();
+  }
+  dirtyMeta = true;
+}
+
+// Account actions from the UI
+function setupScript() { return path.join(__dirname, 'setup.js'); }
+function runSetup(args) {
+  return new Promise((resolve) => {
+    execFile(process.execPath, [setupScript(), ...args], { env: { ...process.env, PORT: String(PORT) }, timeout: 30000 }, (err, stdout, stderr) =>
+      resolve({ ok: !err, out: String(stdout || '') + String(stderr || '') }));
+  });
+}
+function slug(s) { return String(s).toLowerCase().normalize('NFKD').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'account'; }
+function loginCommand(dir) {
+  if (process.platform === 'win32') return sameDir(dir, DEFAULT_DIR) ? 'claude auth login' : `$env:CLAUDE_CONFIG_DIR="${dir}"; claude auth login`;
+  return sameDir(dir, DEFAULT_DIR) ? 'claude auth login' : `CLAUDE_CONFIG_DIR="${dir}" claude auth login`;
+}
+function accountSummary(a) {
+  const sess = [...sessions.values()].filter((s) => s.accountDir && sameDir(s.accountDir, a.dir));
+  return { dir: a.dir, label: a.label, auth: a.auth, limits: a.limits, configured: a.configured, statusLine: a.statusLine,
+           exists: a.exists, isDefault: sameDir(a.dir, DEFAULT_DIR), active: sameDir(a.dir, activeDir()),
+           sessionsLive: sess.filter((s) => s.live || now() - s.lastSeen < 120000).length, loginCommand: loginCommand(a.dir) };
+}
+
+// ---------------------------------------------------------------- Runs & agents
+function runKeyFor(a, isMain) {
+  if (a['workflow.run_id']) return 'wf:' + a['workflow.run_id'];
+  const s = a['session.id'] || 'unknown';
+  return (isMain ? 'main:' : 'sub:') + s;
+}
+function getRun(key, a, ts, sessionId) {
+  let r = runs.get(key);
+  if (!r) {
+    const kind = key.startsWith('wf:') ? 'workflow' : key.startsWith('main:') ? 'main' : 'subagents';
+    r = { key, kind, runId: a['workflow.run_id'] || null, name: a['workflow.name'] || null,
+          sessionId, firstSeen: ts, lastSeen: ts, agents: [] };
+    runs.set(key, r);
+  }
+  if (!r.name && a['workflow.name']) r.name = a['workflow.name'];
+  if (!r.sessionId && sessionId) r.sessionId = sessionId;
+  r.lastSeen = Math.max(r.lastSeen, ts);
+  dirtyMeta = true;
+  return r;
+}
+
+function getAgent(a, ts) {
+  const agentId = a['agent_id'] || null;
+  let session = a['session.id'] || null;
+  if (agentId && !session && byAgentId.has(agentId)) session = agents.get(byAgentId.get(agentId))?.sessionId || null;
+  const key = agentId ? (session || '?') + '|' + agentId : 'main|' + (session || 'unknown');
+
+  const s = getSession(session, ts);
+  s.telemetry = true;
+  if (!s.email && a['user.email']) { s.email = a['user.email']; dirtyMeta = true; }
+  if (!s.accountDir && s.email) { const acc = accountByEmail(s.email); if (acc) { s.accountDir = acc.dir; dirtyMeta = true; } }
+  if (!s.cwd) { // optional hints: custom resource attribute project.dir, or the folder from the desktop app
+    const hp = a['workspace.host_paths'];
+    if (a['project.dir']) setCwd(s, a['project.dir'], null);
+    else if (Array.isArray(hp) && hp.length) setCwd(s, hp[0], null);
+  }
+
+  let ag = agents.get(key);
+  if (!ag) {
+    const isMain = !agentId;
+    const rk = runKeyFor({ ...a, 'session.id': s.id }, isMain);
+    const run = getRun(rk, a, ts, s.id);
+    ag = { key, agentId, parentAgentId: a['parent_agent_id'] || null, sessionId: s.id,
+           runKey: rk, isMain, type: null, model: null, prompt: null, firstSeen: ts, lastSeen: ts,
+           cost: 0, tokIn: 0, tokOut: 0, tokCache: 0, tools: 0, errors: 0, requests: 0,
+           feed: [], toolIdx: new Map() };
+    agents.set(key, ag);
+    run.agents.push(key);
+    if (agentId) byAgentId.set(agentId, key);
+    prune();
+  } else if (a['workflow.run_id'] && !ag.runKey.startsWith('wf:')) {
+    const old = runs.get(ag.runKey);
+    if (old) old.agents = old.agents.filter((k) => k !== key);
+    ag.runKey = runKeyFor(a, ag.isMain);
+    getRun(ag.runKey, a, ts, ag.sessionId).agents.push(key);
+  }
+  if (!ag.parentAgentId && a['parent_agent_id']) ag.parentAgentId = a['parent_agent_id'];
+  if (ts > ag.lastSeen) ag.lastSeen = ts;
+  const run = runs.get(ag.runKey);
+  if (run && ts > run.lastSeen) { run.lastSeen = ts; dirtyMeta = true; }
+  dirty.add(key);
+  return ag;
+}
+
+function dropRun(r) {
+  for (const k of r.agents) { const ag = agents.get(k); if (ag?.agentId) byAgentId.delete(ag.agentId); agents.delete(k); }
+  runs.delete(r.key);
+}
+function prune() {
+  if (agents.size <= MAX_AGENTS) return;
+  const ordered = [...runs.values()].sort((x, y) => x.lastSeen - y.lastSeen);
+  while (agents.size > MAX_AGENTS * 0.9 && ordered.length) dropRun(ordered.shift());
+  dirtyMeta = true;
+}
+setInterval(() => { // forget old, quiet sessions
+  const t = now();
+  for (const s of [...sessions.values()]) {
+    if (s.live || t - s.lastSeen < FORGET_AFTER_MS) continue;
+    for (const r of [...runs.values()]) if (r.sessionId === s.id) dropRun(r);
+    sessions.delete(s.id); dirtyMeta = true;
+  }
+}, 10 * 60 * 1000);
+
+function pushFeed(ag, entry) {
+  ag.feed.push(entry);
+  if (entry.t === 'tool' && entry.id) ag.toolIdx.set(entry.id, entry);
+  if (ag.feed.length > MAX_FEED) {
+    const drop = ag.feed.splice(0, ag.feed.length - MAX_FEED);
+    for (const d of drop) if (d.id) ag.toolIdx.delete(d.id);
+    ag.truncatedFeed = true;
+  }
+}
+function upsertTool(ag, id, ts) {
+  let e = id ? ag.toolIdx.get(id) : null;
+  if (!e) { e = { t: 'tool', id, ts, name: null, summary: null, ok: null, ms: null, output: null }; pushFeed(ag, e); }
+  else if (ts && ts < e.ts) e.ts = ts;
+  return e;
+}
+
+const clip = (s, n) => (s == null ? s : (s.length > n ? s.slice(0, n) + `\n… [${s.length - n} chars truncated]` : s));
+const isRedacted = (s) => !s || s === '<REDACTED>';
+function safeJson(s) { if (typeof s !== 'string') return s || null; try { return JSON.parse(s); } catch { return null; } }
+
+function toolSummary(name, input, params) {
+  const i = input || {}; const p = params || {};
+  const one = (s) => String(s).replace(/\s+/g, ' ').trim();
+  switch (name) {
+    case 'Bash': case 'PowerShell': case 'Monitor': return '$ ' + one(i.command || p.full_command || p.bash_command || '');
+    case 'Read': case 'Write': case 'Edit': case 'NotebookEdit': case 'MultiEdit': return i.file_path || i.notebook_path || p.file_path || '';
+    case 'Grep': return `/${i.pattern || ''}/ ${i.path || i.glob || ''}`.trim();
+    case 'Glob': return `${i.pattern || ''} ${i.path || ''}`.trim();
+    case 'WebFetch': return i.url || '';
+    case 'WebSearch': return i.query || '';
+    case 'Agent': case 'Task': return `${i.subagent_type || p.subagent_type || ''} ${i.description || ''}`.trim();
+    case 'Skill': return i.skill || p.skill_name || '';
+    default: {
+      if (p.mcp_tool_name) return `${p.mcp_server_name || 'mcp'}:${p.mcp_tool_name}`;
+      const keys = Object.keys(i);
+      if (!keys.length) return '';
+      return one(keys.slice(0, 3).map((k) => `${k}=${typeof i[k] === 'string' ? i[k] : JSON.stringify(i[k])}`).join(' ')).slice(0, 200);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Prompt from the raw request body
+const stripReminders = (t) => t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+
+// Full JSON (file mode) – the first consecutive user messages
+function promptFromBody(body) {
+  const out = [];
+  for (const m of Array.isArray(body?.messages) ? body.messages : []) {
+    if (m.role !== 'user') break;
+    if (typeof m.content === 'string') out.push(m.content);
+    else for (const c of m.content || []) if (c.type === 'text') out.push(c.text);
+  }
+  return stripReminders(out.join('\n')) || null;
+}
+// Truncated JSON (inline mode, max 60 KB): "messages" comes first in the body, so cut it out tolerantly
+function promptFromPartial(str) {
+  const i = str.indexOf('"messages":');
+  if (i < 0) return null;
+  const seg = str.slice(i);
+  const parts = seg.split(/\{"role":"/).slice(1);
+  const out = [];
+  for (const p of parts) {
+    if (!p.startsWith('user"')) break;
+    const re = /"(?:text|content)":"((?:[^"\\]|\\.)*)"/g; let m;
+    while ((m = re.exec(p))) { try { out.push(JSON.parse('"' + m[1] + '"')); } catch { /* truncated */ } }
+  }
+  return stripReminders(out.join('\n')) || null;
+}
+function inBodiesDir(p) { try { return path.resolve(p).startsWith(BODIES_DIR + path.sep); } catch { return false; } }
+
+async function handleBody(a, ag, isRequest) {
+  const ref = a['body_ref'];
+  try {
+    if (isRequest && ag && !ag.isMain && !ag.prompt) {
+      let p = null;
+      if (ref && inBodiesDir(ref)) p = promptFromBody(safeJson(await fsp.readFile(ref, 'utf8')));
+      else if (typeof a['body'] === 'string') {
+        const full = safeJson(a['body']);
+        p = full ? promptFromBody(full) : promptFromPartial(a['body']);
+      }
+      if (p) { ag.prompt = p; dirty.add(ag.key); }
+    }
+  } catch { /* file may be gone already */ }
+  if (!KEEP_BODIES && ref && inBodiesDir(ref)) fsp.unlink(ref).catch(() => {});
+}
+
+// ---------------------------------------------------------------- Logs
+function ingestLogs(payload) {
+  for (const rl of payload.resourceLogs || []) {
+    const res = attrsToObj(rl.resource?.attributes);
+    for (const sl of rl.scopeLogs || []) {
+      for (const lr of sl.logRecords || []) {
+        stats.logs++;
+        const a = Object.assign({}, res, attrsToObj(lr.attributes));
+        let ev = a['event.name'] || (lr.body && anyValue(lr.body)) || '';
+        ev = String(ev).replace(/^claude_code\./, '');
+        const ts = Date.parse(a['event.timestamp']) || nanoToMs(lr.timeUnixNano) || now();
+        try { handleEvent(ev, a, ts); } catch (e) { console.error('Event', ev, e.message); }
+      }
+    }
+  }
+}
+
+const IGNORE_EVENTS = new Set(['plugin_loaded', 'managed_settings_resolved', 'hook_registered', 'skill_activated',
+  'mcp_server_connection', 'auth', 'retention_sweep', 'feedback_survey', 'hook_plugin_metrics', 'at_mention',
+  'system_prompt', 'internal_error', 'permission_mode_changed', 'plugin_installed', 'hook_execution_start',
+  'hook_execution_complete', 'safety_event']);
+// Side requests of the main session (titles, summaries …) that don't deserve feed entries
+const SIDE_QUERIES = /title|compact|summar|suggest|classifier|hook|quota|topic|away/i;
+
+function handleEvent(ev, a, ts) {
+  if (IGNORE_EVENTS.has(ev)) return;
+  const side = !a['agent_id'] && SIDE_QUERIES.test(a['query_source'] || '');
+  if (ev === 'api_request_body' || ev === 'api_response_body') {
+    if (side || ev === 'api_response_body') { handleBody(a, null, false); return; }
+    handleBody(a, getAgent(a, ts), true);
+    return;
+  }
+  if (side && /^api_/.test(ev)) return;
+
+  const ag = getAgent(a, ts);
+  switch (ev) {
+    case 'user_prompt': {
+      const p = a['prompt_text'] || a['prompt'];
+      if (!isRedacted(p)) {
+        if (ag.isMain) { ag.prompt = p; const s = sessions.get(ag.sessionId); if (s && !s.firstPrompt) { s.firstPrompt = p.slice(0, 300); dirtyMeta = true; } }
+        pushFeed(ag, { t: 'user', ts, seq: a['event.sequence'], text: clip(p, MAX_OUTPUT) });
+      }
+      break;
+    }
+    case 'api_request': {
+      ag.requests++;
+      ag.cost += Number(a['cost_usd']) || 0;
+      ag.tokIn += Number(a['input_tokens']) || 0;
+      ag.tokOut += Number(a['output_tokens']) || 0;
+      ag.tokCache += (Number(a['cache_read_tokens']) || 0) + (Number(a['cache_creation_tokens']) || 0);
+      if (a['model']) ag.model = a['model'];
+      if (a['agent.name'] && !ag.isMain) ag.type = a['agent.name'];
+      break;
+    }
+    case 'api_error': case 'api_refusal': case 'api_retries_exhausted': {
+      ag.errors++;
+      pushFeed(ag, { t: 'error', ts, seq: a['event.sequence'], text: `${ev}: ${a['error'] || a['status_code'] || ''}`.trim() });
+      break;
+    }
+    case 'assistant_response': {
+      const r = a['response'];
+      if (!isRedacted(r)) pushFeed(ag, { t: 'text', ts, seq: a['event.sequence'], text: clip(r, MAX_OUTPUT) });
+      break;
+    }
+    case 'tool_result': {
+      const e = upsertTool(ag, a['tool_use_id'], ts);
+      e.seq = e.seq ?? a['event.sequence'];
+      e.name = e.name || a['tool_name'];
+      e.ok = a['success'] === true || a['success'] === 'true';
+      e.ms = Number(a['duration_ms']) || e.ms;
+      const input = safeJson(a['tool_input']);
+      const params = safeJson(a['tool_parameters']);
+      if (input) e.input = input;
+      e.summary = toolSummary(e.name, input || e.input, params) || e.summary;
+      if (!e.ok) { e.error = a['error'] || a['error_type'] || 'error'; ag.errors++; }
+      if (!e.counted) { e.counted = true; ag.tools++; }
+      break;
+    }
+    case 'tool_decision': {
+      if (a['decision'] === 'reject') pushFeed(ag, { t: 'error', ts, seq: a['event.sequence'], text: `rejected: ${a['tool_name'] || ''} (${a['source'] || ''})` });
+      break;
+    }
+    case 'subagent_completed': {
+      pushFeed(ag, { t: 'note', ts, seq: a['event.sequence'],
+        text: `Subagent finished: ${a['agent_type'] || ''} · ${a['total_tool_uses'] ?? '?'} Tools · ${fmtMs(a['duration_ms'])}` });
+      break;
+    }
+    case 'compaction': pushFeed(ag, { t: 'note', ts, seq: a['event.sequence'], text: 'Context compacted' }); break;
+    default: break;
+  }
+}
+function fmtMs(ms) { ms = Number(ms) || 0; return ms > 60000 ? `${Math.round(ms / 60000)} min` : `${Math.round(ms / 1000)} s`; }
+
+// ---------------------------------------------------------------- Traces
+function ingestTraces(payload) {
+  for (const rs of payload.resourceSpans || []) {
+    const res = attrsToObj(rs.resource?.attributes);
+    for (const ss of rs.scopeSpans || []) {
+      for (const sp of ss.spans || []) {
+        stats.spans++;
+        if (sp.name !== 'claude_code.tool') continue;
+        try { ingestToolSpan(sp, res); } catch (e) { console.error('Span', e.message); }
+      }
+    }
+  }
+}
+function ingestToolSpan(sp, res) {
+  const a = Object.assign({}, res, attrsToObj(sp.attributes));
+  const ts = nanoToMs(sp.startTimeUnixNano) || now();
+  const end = nanoToMs(sp.endTimeUnixNano) || ts;
+  const ag = getAgent(a, end);
+  const id = a['tool_use_id'] || a['gen_ai.tool.call.id'];
+  const e = upsertTool(ag, id, ts);
+  e.name = e.name || a['tool_name'];
+  if (e.ms == null && a['duration_ms']) e.ms = Number(a['duration_ms']);
+  const spanInput = safeJson(a['tool_input']);
+  if (spanInput && !e.input) e.input = spanInput;
+  if (!e.summary) e.summary = toolSummary(e.name, e.input || { command: a['bash_command'], file_path: a['file_path'] }, {});
+  for (const evt of sp.events || []) {
+    if (evt.name !== 'tool.output') continue;
+    const ea = attrsToObj(evt.attributes);
+    const out = ea['output'] ?? ea['content'] ?? ea['diff'];
+    if (out != null && !isRedacted(out)) {
+      e.output = clip(String(out), MAX_OUTPUT);
+      e.outputKind = ea['diff'] != null ? 'diff' : ea['content'] != null ? 'content' : 'output';
+      const tr = ea['output_truncated'] || ea['content_truncated'] || ea['diff_truncated'];
+      if (tr === true || tr === 'true') e.outputTruncatedAtSource = true;
+    }
+    if (!e.summary && ea['bash_command']) e.summary = '$ ' + ea['bash_command'];
+    if (!e.summary && ea['file_path']) e.summary = ea['file_path'];
+  }
+}
+
+// ---------------------------------------------------------------- Serialization
+function sortedFeed(ag) { return ag.feed.slice().sort((x, y) => (x.ts - y.ts) || ((x.seq ?? 0) - (y.seq ?? 0))); }
+function entryOut(e, limit) {
+  const o = { t: e.t, ts: e.ts };
+  if (e.t === 'tool') {
+    Object.assign(o, { id: e.id, name: e.name || '…', summary: e.summary || '', ok: e.ok, ms: e.ms, error: e.error || null,
+      outputKind: e.outputKind || null, srcTrunc: !!e.outputTruncatedAtSource });
+    if (e.output != null) { o.output = limit ? e.output.slice(0, limit) : e.output; o.outLen = e.output.length; }
+    if (!limit && e.input) o.input = e.input;
+  } else o.text = limit ? (e.text || '').slice(0, limit * 2) : e.text;
+  return o;
+}
+function agentSummary(ag, full, tileFeed = TILE_FEED) {
+  const feed = sortedFeed(ag);
+  return {
+    key: ag.key, agentId: ag.agentId, parentAgentId: ag.parentAgentId, runKey: ag.runKey, sessionId: ag.sessionId, isMain: ag.isMain,
+    type: ag.type, model: ag.model, prompt: full ? ag.prompt : (ag.prompt ? ag.prompt.slice(0, 2000) : null),
+    firstSeen: ag.firstSeen, lastSeen: ag.lastSeen, cost: ag.cost, tokIn: ag.tokIn, tokOut: ag.tokOut, tokCache: ag.tokCache,
+    tools: ag.tools, errors: ag.errors, requests: ag.requests, feedLen: feed.length, truncatedFeed: !!ag.truncatedFeed,
+    feed: (full ? feed : feed.slice(-tileFeed)).map((e) => entryOut(e, full ? 0 : TILE_OUTPUT)),
+  };
+}
+function runSummary(r) {
+  let cost = 0, tools = 0, last = 0;
+  for (const k of r.agents) { const ag = agents.get(k); if (!ag) continue; cost += ag.cost; tools += ag.tools; last = Math.max(last, ag.lastSeen); }
+  return { key: r.key, kind: r.kind, runId: r.runId, name: r.name, sessionId: r.sessionId, firstSeen: r.firstSeen,
+           lastSeen: Math.max(r.lastSeen, last), agentCount: r.agents.length, cost, tools };
+}
+function sessionSummary(s) {
+  return { id: s.id, cwd: s.cwd, gitRoot: s.gitRoot, branch: s.branch, projectKey: s.projectKey, projectName: s.projectName,
+           firstSeen: s.firstSeen, lastSeen: s.lastSeen, telemetry: s.telemetry, live: s.live, firstPrompt: s.firstPrompt,
+           name: s.name, email: s.email, model: s.model, ctxPct: s.ctxPct, accountDir: s.accountDir };
+}
+function meta() {
+  return { sessions: [...sessions.values()].map(sessionSummary), runs: [...runs.values()].map(runSummary),
+           accounts: [...accounts.values()].map(accountSummary), activeDir: activeDir(),
+           stats: { ...stats, polling: POLL_SESSIONS, platform: process.platform } };
+}
+function snapshot(tileFeed = TILE_FEED) { return { now: now(), ...meta(), agents: [...agents.values()].map((a) => agentSummary(a, false, tileFeed)) }; }
+
+// ---------------------------------------------------------------- SSE
+const clients = new Map(); // res -> entries per tile this client asked for
+function tileFeedParam(v) { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.max(10, Math.min(MAX_FEED, n)) : TILE_FEED; }
+function send(res, event, data) { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); }
+setInterval(() => {
+  if (!dirty.size && !dirtyMeta) return;
+  const list = [...dirty].map((k) => agents.get(k)).filter(Boolean);
+  dirty.clear();
+  const m = dirtyMeta ? meta() : {};
+  dirtyMeta = false;
+  const byFeed = new Map(); // serialize once per distinct tile-feed length
+  for (const [c, n] of clients) {
+    if (!byFeed.has(n)) byFeed.set(n, { now: now(), agents: list.map((a) => agentSummary(a, false, n)), ...m });
+    send(c, 'update', byFeed.get(n));
+  }
+}, 400);
+setInterval(() => { for (const c of clients.keys()) c.write(': ping\n\n'); }, 15000);
+
+// ---------------------------------------------------------------- HTTP
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', (d) => { size += d.length; if (size > 64 * 1024 * 1024) { reject(new Error('too large')); req.destroy(); } else chunks.push(d); });
+    req.on('end', () => {
+      let buf = Buffer.concat(chunks);
+      const enc = (req.headers['content-encoding'] || '').toLowerCase();
+      try {
+        if (enc === 'gzip') buf = zlib.gunzipSync(buf);
+        else if (enc === 'deflate') buf = zlib.inflateSync(buf);
+        else if (enc === 'br') buf = zlib.brotliDecompressSync(buf);
+        resolve(buf);
+      } catch (e) { reject(e); }
+    });
+    req.on('error', reject);
+  });
+}
+
+const INDEX = path.join(__dirname, 'public', 'index.html');
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  try {
+    if (req.method === 'POST' && url.pathname.startsWith('/v1/')) {
+      const ct = (req.headers['content-type'] || '').toLowerCase();
+      const buf = await readBody(req);
+      if (ct.includes('protobuf')) {
+        if (!stats.protobufWarned) { stats.protobufWarned = true; console.warn('[!] Received protobuf – please set OTEL_EXPORTER_OTLP_PROTOCOL=http/json.'); }
+        res.writeHead(415, { 'content-type': 'application/json' }); return res.end('{"error":"use http/json"}');
+      }
+      const payload = buf.length ? JSON.parse(buf.toString('utf8')) : {};
+      stats.lastIngest = now();
+      if (url.pathname === '/v1/logs') ingestLogs(payload);
+      else if (url.pathname === '/v1/traces') ingestTraces(payload);
+      res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{}');
+    }
+    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return fs.createReadStream(INDEX).pipe(res);
+    }
+    if (req.method === 'GET' && url.pathname === '/stream') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+      const n = tileFeedParam(url.searchParams.get('feed'));
+      send(res, 'snapshot', snapshot(n));
+      clients.set(res, n); req.on('close', () => clients.delete(res));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/state') {
+      res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(snapshot()));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/agent') {
+      const ag = agents.get(url.searchParams.get('key') || '');
+      if (!ag) { res.writeHead(404); return res.end('{}'); }
+      res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(agentSummary(ag, true)));
+    }
+    // Protection against other websites calling localhost: mutating calls need a custom header + matching origin
+    if (req.method === 'POST' && url.pathname.startsWith('/api/') && url.pathname !== '/api/statusline') {
+      const origin = req.headers.origin;
+      const okOrigin = !origin || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+      if (req.headers['x-agent-tiles'] !== '1' || !okOrigin) { res.writeHead(403); return res.end('{"error":"forbidden"}'); }
+    }
+    if (req.method === 'POST' && url.pathname.startsWith('/api/accounts/')) {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const acc = body.dir ? accountFor(body.dir) : null;
+      const reply = (code, obj) => { dirtyMeta = true; res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (url.pathname === '/api/accounts/activate') {
+        if (!acc) return reply(404, { error: 'unknown account' });
+        fs.mkdirSync(BASE, { recursive: true });
+        fs.writeFileSync(ACTIVE_FILE, acc.dir + '\n');
+        lastActive = acc.dir;
+        return reply(200, { ok: true });
+      }
+      if (url.pathname === '/api/accounts/rename') {
+        if (!acc || !String(body.label || '').trim()) return reply(400, { error: 'name missing' });
+        acc.label = String(body.label).trim().slice(0, 40); saveRegistry();
+        return reply(200, { ok: true });
+      }
+      if (url.pathname === '/api/accounts/setup') {
+        if (!acc) return reply(404, { error: 'unknown account' });
+        const r = await runSetup(['configure', acc.dir]); loadAccounts(); pollAuth(acc);
+        return reply(r.ok ? 200 : 500, { ok: r.ok, out: r.out });
+      }
+      if (url.pathname === '/api/accounts/add') {
+        const label = String(body.label || '').trim().slice(0, 40);
+        if (!label) return reply(400, { error: 'name missing' });
+        let dir = path.join(HOME, '.claude-' + slug(label)); let n = 2;
+        while (accounts.has(dir)) dir = path.join(HOME, '.claude-' + slug(label) + '-' + n++);
+        fs.mkdirSync(dir, { recursive: true });
+        const reg = readJson(ACCOUNTS_FILE, []); reg.push({ dir, label }); writeJsonAtomic(ACCOUNTS_FILE, reg);
+        loadAccounts();
+        const r = await runSetup(['configure', dir]); loadAccounts();
+        return reply(200, { ok: true, dir, setup: r.ok, out: r.out, loginCommand: loginCommand(dir) });
+      }
+      if (url.pathname === '/api/accounts/refresh') { loadAccounts(); pollAllAuth(); return reply(200, { ok: true }); }
+      return reply(404, { error: 'unknown' });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/clear') {
+      runs.clear(); agents.clear(); byAgentId.clear(); dirty.clear();
+      for (const [id, s] of sessions) if (!s.live) sessions.delete(id); else s.telemetry = false;
+      for (const [c, n] of clients) send(c, 'snapshot', snapshot(n));
+      res.writeHead(200); return res.end('{}');
+    }
+    if (req.method === 'POST' && url.pathname === '/api/statusline') {
+      const buf = await readBody(req);
+      const cd = req.headers['x-claude-config-dir'] ? decodeURIComponent(String(req.headers['x-claude-config-dir'])) : null;
+      ingestStatusline(JSON.parse(buf.toString('utf8') || '{}'), cd);
+      res.writeHead(204); return res.end();
+    }
+    if (req.method === 'GET' && url.pathname === '/health') { res.writeHead(200); return res.end('ok'); }
+    res.writeHead(404); res.end('not found');
+  } catch (e) {
+    console.error('Error in', req.method, url.pathname, e.message);
+    if (!res.headersSent) res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: e.message }));
+  }
+});
+
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') { console.error(`Port ${PORT} is in use – is the dashboard already running? (other port: PORT=4400 node server.js)`); process.exit(1); }
+  throw e;
+});
+server.listen(PORT, HOST, () => {
+  console.log(`tessera running:        http://localhost:${PORT}/`);
+  console.log(`OTLP endpoint:          http://localhost:${PORT}  (protocol http/json)`);
+  console.log(`Session status:         ${POLL_SESSIONS ? `"${CLAUDE_BIN} agents --json" every 6 s` : 'off'}`);
+});

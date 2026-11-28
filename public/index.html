@@ -1,0 +1,1057 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tessera · Claude Code</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 128 128%22%3E%3Crect x=%224%22 y=%224%22 width=%22120%22 height=%22120%22 rx=%2228%22 fill=%22%2315181d%22/%3E%3Crect x=%2218%22 y=%2218%22 width=%2243%22 height=%2243%22 rx=%228%22 fill=%22%23d98a5f%22/%3E%3Crect x=%2267%22 y=%2218%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%235fcf8f%22/%3E%3Crect x=%2267%22 y=%2242.5%22 width=%2218.5%22 height=%2218.5%22 rx=%226%22 fill=%22%233a414d%22/%3E%3Crect x=%2291.5%22 y=%2242.5%22 width=%2218.5%22 height=%2243%22 rx=%226%22 fill=%22%239cc3ff%22/%3E%3Crect x=%2218%22 y=%2267%22 width=%2218.5%22 height=%2243%22 rx=%226%22 fill=%22%233a414d%22/%3E%3Crect x=%2242.5%22 y=%2267%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%23c8a6ff%22/%3E%3Crect x=%2242.5%22 y=%2291.5%22 width=%2218.5%22 height=%2218.5%22 rx=%226%22 fill=%22%235fcf8f%22/%3E%3Crect x=%2267%22 y=%2291.5%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%233a414d%22/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0e1013; --panel: #15181d; --tile: #171a20; --tile-hi: #1c2027; --line: #262b33; --line-2: #313742;
+    --fg: #e4e6ea; --fg-2: #a9aeb8; --fg-3: #6f7581;
+    --ok: #5fcf8f; --warn: #e5b95c; --err: #ef6b6b; --acc: #d98a5f; --text: #9cc3ff; --user: #c8a6ff;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
+    --tile-h: 360px; --pre-lines: 6;
+    --hdr: rgba(14,16,19,.94); --code-bg: #0f1215; --hover: rgba(255,255,255,.03); --sess-bg: rgba(255,255,255,.012);
+    --shadow: rgba(0,0,0,.5); --tile-act: #2d4a3a; --tile-err: #4a2d2d; --diff: #3b5b8a;
+    --pipe: #343b47; --pipe-in: #1b1f25;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --bg: #f5f6f8; --panel: #ffffff; --tile: #ffffff; --tile-hi: #f1f3f6; --line: #e2e5ea; --line-2: #d0d5dd;
+    --fg: #1b1f25; --fg-2: #4a5260; --fg-3: #858c98;
+    --ok: #1d9a58; --warn: #b07a12; --err: #d23f3f; --acc: #c2653a; --text: #2459b8; --user: #7446c9;
+    --hdr: rgba(245,246,248,.92); --code-bg: #f2f4f7; --hover: rgba(0,0,0,.035); --sess-bg: rgba(0,0,0,.012);
+    --shadow: rgba(20,30,45,.18); --tile-act: #9fd3b6; --tile-err: #efb9b9; --diff: #8fb0e0;
+    --pipe: #b8c1ce; --pipe-in: #eef1f5;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 var(--sans); }
+  button, input, select { font: inherit; color: inherit; }
+
+  header { position: sticky; top: 0; z-index: 5; background: var(--hdr); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  .bar { display: flex; align-items: center; gap: 14px; padding: 10px 16px; flex-wrap: wrap; }
+  .brand { font-weight: 650; letter-spacing: .2px; display: flex; align-items: center; gap: 8px; }
+  .brand .logo { width: 20px; height: 20px; display: block; }
+  .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-3); }
+  .conn.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(95,207,143,.15); }
+  .conn.off { background: var(--err); }
+  .kpis { display: flex; gap: 16px; color: var(--fg-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .kpis b { color: var(--fg); font-weight: 600; }
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 7px; overflow: hidden; }
+  .seg button { background: transparent; border: 0; padding: 4px 9px; cursor: pointer; color: var(--fg-2); }
+  .seg button.sel { background: var(--line-2); color: var(--fg); }
+  input[type=search] { background: var(--panel); border: 1px solid var(--line-2); border-radius: 7px; padding: 4px 9px; width: 190px; }
+  input[type=search]:focus { outline: none; border-color: var(--fg-3); }
+  .btn { background: transparent; border: 1px solid var(--line-2); border-radius: 7px; padding: 4px 9px; cursor: pointer; color: var(--fg-2); }
+  .btn:hover { color: var(--fg); border-color: var(--fg-3); }
+  label.tog { display: inline-flex; gap: 6px; align-items: center; color: var(--fg-2); cursor: pointer; }
+
+  /* Limits & account */
+  .top-right { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+  .lim { display: flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; cursor: default; }
+  .lim .lb { color: var(--fg-3); font-size: 11.5px; }
+  .lim .bar { position: relative; width: 84px; height: 7px; border-radius: 4px; background: var(--line); overflow: visible; }
+  .lim .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--ok); }
+  .lim.mid .fill { background: var(--warn); } .lim.hi .fill { background: var(--err); }
+  .lim .pace { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--fg-2); border-radius: 1px; }
+  .lim .pc { font-weight: 600; min-width: 34px; text-align: right; }
+  .lim.mid .pc { color: var(--warn); } .lim.hi .pc { color: var(--err); }
+  .lim .rs { color: var(--fg-3); font-size: 11.5px; }
+  .lim.stale, .lim.none { opacity: .55; }
+  .acct { display: flex; align-items: center; gap: 7px; padding: 3px 10px 3px 8px; border: 1px solid var(--line-2); border-radius: 999px; max-width: 320px; cursor: default; }
+  .acct .av { width: 18px; height: 18px; border-radius: 50%; background: var(--acc); color: #1a1410; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; flex: none; }
+  .acct .em { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .acct .plan { font-size: 10.5px; text-transform: uppercase; letter-spacing: .5px; color: var(--acc); border: 1px solid rgba(217,138,95,.4); border-radius: 4px; padding: 0 4px; flex: none; }
+  .acct.off .av { background: var(--fg-3); }
+  .tabrow { display: flex; align-items: flex-end; }
+  .tabrow .tabs { flex: 1; min-width: 0; }
+  .tabrow .controls { flex: none; padding: 0 16px 7px 12px; flex-wrap: nowrap; }
+  .tabrow input[type=search] { width: 150px; }
+  .bar .kpis { margin-left: 8px; font-size: 12px; }
+  .top-right { position: relative; }
+  .acct { cursor: pointer; max-width: 380px; }
+  .acct:hover, .acct.open { border-color: var(--fg-3); background: var(--hover); }
+  .acct .nm2 { font-weight: 600; white-space: nowrap; }
+  .acct .em { color: var(--fg-2); }
+  .acct .car2 { color: var(--fg-3); font-size: 10px; }
+  .menu { position: absolute; right: 0; top: calc(100% + 8px); width: 560px; max-height: 78vh; overflow: auto; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 18px 50px var(--shadow); z-index: 20; }
+  .menu .mh { padding: 10px 14px 6px; color: var(--fg-3); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+  .arow { padding: 9px 14px 10px; border-top: 1px solid var(--line); }
+  .arow.act { background: rgba(217,138,95,.06); }
+  .ar1 { display: flex; align-items: center; gap: 9px; }
+  .ar1 .sel-dot { color: var(--acc); width: 10px; }
+  .arow:not(.act) .sel-dot { color: var(--fg-3); }
+  .ar1 .av { width: 24px; height: 24px; border-radius: 50%; background: var(--acc); color: #1a1410; font-size: 11.5px; font-weight: 700; display: grid; place-items: center; flex: none; }
+  .arow:not(.act) .av { background: var(--line-2); color: var(--fg); }
+  .who { flex: 1; min-width: 0; }
+  .who .sub { color: var(--fg-3); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .who .dir { font-family: var(--mono); font-size: 11px; }
+  .who .ses { color: var(--ok); font-size: 11px; }
+  .wn { color: var(--warn); font-size: 11px; }
+  .btns { display: flex; gap: 5px; flex: none; }
+  .btn.sm { padding: 2px 8px; font-size: 12px; border-radius: 6px; }
+  .btn.pri { border-color: var(--acc); color: var(--acc); }
+  .btn.pri:hover { background: rgba(217,138,95,.12); color: var(--fg); }
+  .btn.ghost { border-color: transparent; }
+  .ar2 { display: flex; gap: 14px; align-items: center; margin: 6px 0 0 43px; flex-wrap: wrap; }
+  .ar2 .lim .bar { width: 70px; }
+  .login { margin: 8px 0 0 43px; font-size: 12px; color: var(--fg-2); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .login code, .hint2 code { font: 11.5px var(--mono); background: var(--code-bg); padding: 3px 7px; border-radius: 5px; color: var(--fg); word-break: break-all; }
+  .mf { padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+  .mf form { display: flex; gap: 6px; }
+  .mf input { flex: 1; background: var(--code-bg); border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 8px; }
+  .hint2 { color: var(--fg-3); font-size: 11.5px; margin-top: 8px; }
+  .msg { margin-top: 8px; font-size: 12px; color: var(--ok); }
+  .achip { font-size: 11px; padding: 1px 7px; border-radius: 5px; background: rgba(217,138,95,.14); color: var(--acc); }
+  .achip.other { background: var(--line); color: var(--fg-2); }
+
+  /* Project tabs */
+  .tabs { display: flex; gap: 2px; padding: 0 12px; overflow-x: auto; scrollbar-width: thin; }
+  .tab { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 14px 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; color: var(--fg-2); white-space: nowrap; }
+  .tab:hover { color: var(--fg); background: var(--hover); }
+  .tab.sel { color: var(--fg); border-bottom-color: var(--acc); }
+  .tab .nm { font-weight: 600; }
+  .tab .br { color: var(--fg-3); font: 11px var(--mono); }
+  .tab .n { font-size: 11px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+  .sd { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-3); flex: none; }
+  .sd.busy { background: var(--ok); } .sd.wait { background: var(--warn); box-shadow: 0 0 0 3px rgba(229,185,92,.2); } .sd.ended { background: transparent; border: 1px solid var(--fg-3); }
+
+  main { padding: 14px 16px 40px; }
+  .proj { margin-bottom: 26px; }
+  .proj > h1 { font-size: 15px; margin: 0 0 10px; display: flex; gap: 10px; align-items: baseline; }
+  .proj > h1 span { font: 12px var(--mono); color: var(--fg-3); font-weight: 400; }
+  .sess { border: 1px solid var(--line); border-radius: 12px; margin-bottom: 14px; background: var(--sess-bg); }
+  .sess.ended { opacity: .72; }
+  .sh { display: flex; gap: 10px; align-items: center; padding: 9px 12px; cursor: pointer; flex-wrap: wrap; }
+  .sh:hover { background: var(--hover); }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--line); color: var(--fg-2); white-space: nowrap; }
+  .pill.busy { background: rgba(95,207,143,.14); color: var(--ok); }
+  .pill.wait { background: rgba(229,185,92,.16); color: var(--warn); font-weight: 600; }
+  .pill.ended { background: transparent; border: 1px solid var(--line-2); color: var(--fg-3); }
+  .sh .sid { font: 12px var(--mono); color: var(--fg-2); }
+  .sh .info { color: var(--fg-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 200px; }
+  .sh .info i { color: var(--fg-2); font-style: normal; }
+  .sh .car { color: var(--fg-3); width: 12px; flex: none; }
+  .sb { padding: 2px 12px 12px; }
+  .sess.closed .sb { display: none; }
+  .hint { color: var(--warn); font-size: 12px; padding: 4px 0 8px; }
+  .runs { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 10px; color: var(--fg-3); font-size: 12px; }
+  .runs b { color: var(--fg-2); font-weight: 600; }
+  /* One grid per session; JS places every tile on a fine raster (columns × 20px rows) */
+  .grid { position: relative; display: grid; gap: 16px; grid-auto-rows: 20px; margin-top: 6px; }
+  .grid > .tile { height: auto; min-height: 0; position: relative; z-index: 1; }
+  .pipes { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 0; }
+  .pipes path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .pipes .po { stroke: var(--pipe); stroke-width: 9; }
+  .pipes .pi { stroke: var(--pipe-in); stroke-width: 3.5; }
+  .pipes .pf { stroke: var(--ok); stroke-width: 3; stroke-dasharray: 3 9; animation: flow .9s linear infinite; }
+  .pipes .pe { stroke: var(--err); stroke-width: 3; stroke-dasharray: 3 9; opacity: .8; }
+  .pipes circle { fill: var(--pipe); }
+  @keyframes flow { to { stroke-dashoffset: -24; } }
+  @media (prefers-reduced-motion: reduce) { .pipes .pf { animation: none; } }
+  .ph { position: absolute; border: 2px dashed var(--acc); border-radius: 10px; background: rgba(217,138,95,.06); pointer-events: none; z-index: 0; }
+  .tile.dragging { z-index: 6; box-shadow: 0 16px 40px var(--shadow); opacity: .94; }
+  .tile.resizing { z-index: 6; box-shadow: 0 0 0 1px var(--acc); }
+  body.dragging, body.dragging * { user-select: none; -webkit-user-select: none; }
+  body.dragging.move, body.dragging.move * { cursor: grabbing !important; }
+  body.dragging.size, body.dragging.size * { cursor: nwse-resize !important; }
+
+  .tile { height: var(--tile-h); display: flex; flex-direction: column; background: var(--tile); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .tile.active { border-color: var(--tile-act); }
+  .tile.err { border-color: var(--tile-err); }
+  /* Main agent: accent colour (like the logo) – stripe on top, tinted header, accent border and title */
+  .tile.main { border-color: color-mix(in srgb, var(--acc) 55%, var(--line)); }
+  .tile.main.err { border-color: var(--tile-err); }
+  .tile.main::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--acc); z-index: 1; pointer-events: none; }
+  .tile.main .th { background: linear-gradient(color-mix(in srgb, var(--acc) 16%, transparent), color-mix(in srgb, var(--acc) 6%, transparent)); border-bottom-color: color-mix(in srgb, var(--acc) 30%, var(--line)); }
+  .tile.main .th:hover { background: color-mix(in srgb, var(--acc) 20%, transparent); }
+  .tile.main .title { color: var(--acc); }
+  .th { padding: 8px 10px 6px; border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; }
+  .th .cl { flex: none; width: 18px; height: 18px; margin: -2px -2px -2px -4px; border: 0; border-radius: 4px; background: transparent; color: var(--fg-3); cursor: pointer; display: grid; place-items: center; font-size: 11px; padding: 0; }
+  .th .cl:hover { color: var(--fg); background: var(--line); }
+  .tile.collapsed .prompt, .tile.collapsed .feed-wrap, .tile.collapsed .rz { display: none; }
+  .tile.collapsed .th { border-bottom: 0; flex: 1; }
+  .rz { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none; z-index: 2;
+        background: linear-gradient(135deg, transparent 50%, var(--fg-3) 50%, var(--fg-3) 56%, transparent 56%, transparent 68%, var(--fg-3) 68%, var(--fg-3) 74%, transparent 74%); opacity: .45; }
+  .rz:hover { opacity: 1; }
+  .sh .tcl { flex: none; }
+  .th:hover { background: var(--tile-hi); }
+  .t1 { display: flex; align-items: center; gap: 8px; }
+  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-3); }
+  .active .dot { background: var(--ok); animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(95,207,143,.18); } }
+  .title { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nums { flex: none; color: var(--fg-2); font: 11px var(--mono); font-variant-numeric: tabular-nums; display: flex; gap: 8px; }
+  .nums .e { color: var(--err); }
+  .meta { margin-top: 2px; color: var(--fg-3); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prompt { padding: 6px 10px 0; color: var(--fg-2); font-size: 12px; border-bottom: 6px solid var(--tile); box-shadow: 0 1px 0 var(--line); margin-bottom: 1px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; flex: none; line-height: 1.45; max-height: calc(3 * 1.45em + 12px); }
+  body.dense .prompt { -webkit-line-clamp: 2; max-height: calc(2 * 1.45em + 12px); }
+  .prompt.none { color: var(--fg-3); font-style: italic; }
+  .feed { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 10px 10px; font: 11.5px/1.45 var(--mono); scrollbar-width: thin; }
+  .ent { margin: 3px 0; }
+  .ent .h { display: flex; gap: 6px; align-items: baseline; }
+  .ent .k { flex: none; color: var(--acc); }
+  .ent .s { flex: 1; min-width: 0; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ent .st { flex: none; color: var(--fg-3); font-size: 10.5px; }
+  .ent .st.ok { color: var(--ok); } .ent .st.bad { color: var(--err); } .ent .st.run { color: var(--warn); }
+  .ent pre { margin: 2px 0 0 14px; padding: 4px 7px; background: var(--code-bg); border-left: 2px solid var(--line-2); color: var(--fg-2); white-space: pre-wrap; word-break: break-word; max-height: calc(var(--pre-lines) * 1.45em + 1em); overflow: hidden; font: inherit; }
+  .ent pre.cut { -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+  .ent pre.inp { border-left-color: var(--fg-3); }
+  .ent pre.inp::before { content: 'Input'; display: block; color: var(--fg-3); font-size: 10px; text-transform: uppercase; letter-spacing: .5px; }
+  .ent pre.diff { border-left-color: var(--diff); }
+  .ent .body { white-space: pre-wrap; word-break: break-word; }
+  .ent.text .body { color: var(--text); }
+  .ent.user .body { color: var(--user); }
+  .ent.error .body { color: var(--err); }
+  .ent.note .body { color: var(--fg-3); font-style: italic; }
+  .more { color: var(--fg-3); font-size: 10.5px; margin-left: 14px; }
+  .ent .tm { flex: none; color: var(--fg-3); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .feed-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .jump { position: absolute; right: 10px; bottom: 8px; display: none; border: 1px solid var(--line-2); background: var(--panel); color: var(--fg-2); border-radius: 999px; padding: 1px 9px; font-size: 11px; cursor: pointer; box-shadow: 0 4px 12px var(--shadow); }
+  .jump:hover { color: var(--fg); border-color: var(--fg-3); }
+  .tile.unstuck .jump { display: block; }
+
+  /* Settings */
+  .set-wrap { position: relative; }
+  .menu.set { width: 360px; right: 0; }
+  .srow { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-top: 1px solid var(--line); }
+  .srow .sl { flex: 1; min-width: 0; }
+  .srow .sl small { display: block; color: var(--fg-3); font-size: 11.5px; }
+  .srow .seg button { padding: 3px 8px; }
+  .sw { position: relative; width: 32px; height: 18px; flex: none; }
+  .sw input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .sw span { position: absolute; inset: 0; border-radius: 999px; background: var(--line-2); transition: background .15s; pointer-events: none; }
+  .sw span::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--fg); transition: transform .15s; }
+  .sw input:checked + span { background: var(--acc); }
+  .sw input:checked + span::after { transform: translateX(14px); background: #fff; }
+  .sw input:focus-visible + span { outline: 2px solid var(--fg-3); outline-offset: 2px; }
+  .sfoot { display: flex; gap: 6px; justify-content: space-between; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+  .btn.danger:hover { color: var(--err); border-color: var(--err); }
+
+  .empty { max-width: 680px; margin: 60px auto; color: var(--fg-2); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px 24px; }
+  .empty h3 { margin: 0 0 8px; color: var(--fg); }
+  .empty code { font: 12px var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+
+  dialog { width: min(1100px, 94vw); height: 88vh; padding: 0; border: 1px solid var(--line-2); border-radius: 12px; background: var(--panel); color: var(--fg); }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  .dlg { display: flex; flex-direction: column; height: 100%; }
+  .dlg-h { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; align-items: flex-start; }
+  .dlg-h .title { white-space: normal; font-size: 14px; }
+  .dlg-b { flex: 1; overflow: auto; padding: 12px 16px; }
+  .dlg-b .prompt { -webkit-line-clamp: unset; display: block; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; box-shadow: none; margin-bottom: 12px; max-height: none; font-size: 12.5px; }
+  .dlg-b .feed { overflow: visible; padding: 0; font-size: 12px; }
+  .dlg-b .ent pre { max-height: none; -webkit-mask-image: none; mask-image: none; }
+  .dlg-b .ent .s { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand"><img class="logo" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 128 128%22%3E%3Crect x=%224%22 y=%224%22 width=%22120%22 height=%22120%22 rx=%2228%22 fill=%22%2315181d%22/%3E%3Crect x=%2218%22 y=%2218%22 width=%2243%22 height=%2243%22 rx=%228%22 fill=%22%23d98a5f%22/%3E%3Crect x=%2267%22 y=%2218%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%235fcf8f%22/%3E%3Crect x=%2267%22 y=%2242.5%22 width=%2218.5%22 height=%2218.5%22 rx=%226%22 fill=%22%233a414d%22/%3E%3Crect x=%2291.5%22 y=%2242.5%22 width=%2218.5%22 height=%2243%22 rx=%226%22 fill=%22%239cc3ff%22/%3E%3Crect x=%2218%22 y=%2267%22 width=%2218.5%22 height=%2243%22 rx=%226%22 fill=%22%233a414d%22/%3E%3Crect x=%2242.5%22 y=%2267%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%23c8a6ff%22/%3E%3Crect x=%2242.5%22 y=%2291.5%22 width=%2218.5%22 height=%2218.5%22 rx=%226%22 fill=%22%235fcf8f%22/%3E%3Crect x=%2267%22 y=%2291.5%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%233a414d%22/%3E%3C/svg%3E" alt="">tessera<span class="conn" id="conn" title="Connection to the dashboard server"></span></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="top-right">
+      <div class="lim none" id="lim5"></div>
+      <div class="lim none" id="lim7"></div>
+      <div class="acct off" id="acct" role="button" tabindex="0"></div>
+      <div class="menu" id="acctMenu" style="display:none"></div>
+    </div>
+  </div>
+  <div class="tabrow"><div class="tabs" id="tabs"></div>
+    <div class="controls">
+      <input type="search" id="q" placeholder="Search …">
+      <div class="seg" id="filter">
+        <button data-v="all" class="sel">All</button><button data-v="active">Active</button><button data-v="idle">Idle</button><button data-v="err" title="With errors">Errors</button>
+      </div>
+      <div class="seg" id="size" title="Default tile size (tiles you resized keep their size)"><button data-v="dense">S</button><button data-v="" class="sel">M</button><button data-v="large">L</button></div>
+      <label class="tog" title="Show the main agent tile"><input type="checkbox" id="showMain" checked> Main</label>
+      <label class="tog" title="Show ended sessions"><input type="checkbox" id="showEnded"> Ended</label>
+      <div class="set-wrap"><button class="btn" id="setBtn" title="Settings" aria-haspopup="true">⚙</button>
+        <div class="menu set" id="setMenu" style="display:none">
+          <div class="mh">Display</div>
+          <div class="srow"><div class="sl">Theme</div><div class="seg" data-cfg="theme"><button data-v="system">Auto</button><button data-v="dark">Dark</button><button data-v="light">Light</button></div></div>
+          <div class="srow"><div class="sl">Auto-scroll<small>Tiles follow new entries. Scrolling up pauses a tile until you scroll back down.</small></div><label class="sw"><input type="checkbox" data-cfg="autoscroll"><span></span></label></div>
+          <div class="srow"><div class="sl">History per tile<small>Entries shown in a tile. Click a tile for the full feed.</small></div><div class="seg" data-cfg="history"><button data-v="20">20</button><button data-v="50">50</button><button data-v="80">80</button><button data-v="150">150</button><button data-v="300">300</button></div></div>
+          <div class="srow"><div class="sl">Output preview<small>Lines of tool output per entry.</small></div><div class="seg" data-cfg="outLines"><button data-v="0">Off</button><button data-v="3">3</button><button data-v="6">6</button><button data-v="12">12</button></div></div>
+          <div class="srow"><div class="sl">Timestamps<small>Show the time of each entry.</small></div><label class="sw"><input type="checkbox" data-cfg="timestamps"><span></span></label></div>
+          <div class="mh" style="padding-top:12px">Notifications</div>
+          <div class="srow"><div class="sl">Notify when waiting<small id="notifyHint">Desktop notification when a session needs your input.</small></div><label class="sw"><input type="checkbox" data-cfg="notify"><span></span></label></div>
+          <div class="srow"><div class="sl">Sound when waiting<small>Short chime when a session needs your input.</small></div><label class="sw"><input type="checkbox" data-cfg="sound"><span></span></label></div>
+          <div class="srow"><div class="sl">Volume</div><div class="seg" data-cfg="soundVol"><button data-v="0.25">Low</button><button data-v="0.6">Mid</button><button data-v="1">High</button></div><button class="btn sm" id="soundTest" title="Play the chime">▶</button></div>
+          <div class="srow"><div class="sl">Count in tab title<small>Shows “(2)” in the browser tab while sessions wait for you.</small></div><label class="sw"><input type="checkbox" data-cfg="titleBadge"><span></span></label></div>
+          <div class="sfoot"><button class="btn sm" id="setReset">Reset settings</button><button class="btn sm" id="layoutReset" title="Forget moved, resized and collapsed tiles">Reset layout</button><button class="btn sm danger" id="clear" title="Discard all collected data">Clear collected data</button></div>
+        </div></div>
+    </div>
+  </div>
+</header>
+<main id="main"></main>
+
+<dialog id="dlg"><div class="dlg">
+  <div class="dlg-h"><div style="flex:1;min-width:0"><div class="title" id="dTitle"></div><div class="meta" id="dMeta"></div></div><button class="btn" id="dClose">Close</button></div>
+  <div class="dlg-b" id="dBody"></div>
+</div></dialog>
+
+<script>
+'use strict';
+const ACTIVE_MS = 12000;
+const store = { get(k, d) { try { const v = localStorage.getItem('cat.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+                set(k, v) { try { localStorage.setItem('cat.' + k, JSON.stringify(v)); } catch {} } };
+const CFG_DEFAULTS = { theme: 'system', autoscroll: true, history: 80, outLines: 6, timestamps: false, notify: false, sound: false, soundVol: 0.6, titleBadge: true };
+const cfg = { ...CFG_DEFAULTS, ...store.get('cfg', {}) };
+const S = { sessions: new Map(), runs: new Map(), agents: new Map(), stats: {}, skew: 0, accounts: [], menuOpen: false, menuMsg: '', loginFor: null,
+            proj: store.get('proj', null), filter: 'all', q: '', showMain: store.get('showMain', true), showEnded: store.get('showEnded', false),
+            closed: new Set(store.get('closed', [])), open: new Set(), size: store.get('size', ''), drag: null };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const nowSrv = () => Date.now() + S.skew;
+
+function fmtCost(c) { return c >= 1 ? '$' + c.toFixed(2) : c > 0 ? '$' + c.toFixed(3) : '$0'; }
+function fmtTok(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0); }
+function fmtDur(ms) { ms = Math.max(0, ms); const s = Math.floor(ms / 1000); if (s < 60) return s + 's'; const m = Math.floor(s / 60); if (m < 60) return m + 'm ' + (s % 60) + 's'; return Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; }
+function fmtMs(ms) { if (ms == null) return ''; return ms < 1000 ? ms + 'ms' : (ms / 1000).toFixed(1) + 's'; }
+function clock(ts) { return new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
+const isActive = (a) => nowSrv() - a.lastSeen < ACTIVE_MS;
+
+// ------------------------------------------------------------ Sessions & projects
+const WAIT = { 'permission prompt': 'permission', 'input needed': 'input', 'sandbox request': 'sandbox approval', 'worker request': 'worker request', 'dialog open': 'dialog open' };
+function sessStatus(s) {
+  const quiet = nowSrv() - s.lastSeen;
+  if (s.live) {
+    if (s.live.status === 'waiting' || s.live.state === 'blocked') return { cls: 'wait', label: 'waiting for you' + (s.live.waitingFor ? ' · ' + (WAIT[s.live.waitingFor] || s.live.waitingFor) : '') };
+    if (s.live.status === 'busy' || s.live.state === 'working') return { cls: 'busy', label: 'working' };
+    return { cls: 'idle', label: 'ready' };
+  }
+  if (quiet < 60000) return { cls: 'busy', label: 'active' };
+  // Only if polling demonstrably lists interactive sessions too, "not listed" counts as ended
+  if (S.stats.poll === 'on' && S.stats.pollInteractive) return { cls: 'ended', label: 'ended' };
+  return quiet < 30 * 60000 ? { cls: 'idle', label: 'idle' } : { cls: 'ended', label: 'ended' };
+}
+const projKey = (s) => s.projectKey || 'unknown';
+function projects() {
+  const m = new Map();
+  for (const s of S.sessions.values()) {
+    const k = projKey(s);
+    if (!m.has(k)) m.set(k, { key: k, name: s.projectName || 'Unassigned', sessions: [], last: 0 });
+    const p = m.get(k); p.sessions.push(s); p.last = Math.max(p.last, s.lastSeen);
+  }
+  return [...m.values()].sort((a, b) => (a.key === 'unknown') - (b.key === 'unknown') || b.last - a.last);
+}
+function sessionAgents(sid) { return [...S.agents.values()].filter((a) => a.sessionId === sid); }
+
+function runLabel(r) {
+  if (r.kind === 'workflow') return (r.name && r.name !== 'custom' ? 'Workflow ' + r.name : 'Workflow') + ' · ' + clock(r.firstSeen);
+  if (r.kind === 'main') return 'Main agent';
+  return 'Subagents';
+}
+function agentTitle(a) {
+  if (a.isMain) return 'Main agent';
+  if (a.prompt) return a.prompt.split('\n').find((l) => l.trim()) || a.prompt;
+  return 'Agent ' + (a.agentId || '').slice(0, 10);
+}
+
+// ------------------------------------------------------------ Connection
+function applyMeta(d) {
+  if (d.sessions) S.sessions = new Map(d.sessions.map((s) => [s.id, s]));
+  if (d.runs) S.runs = new Map(d.runs.map((r) => [r.key, r]));
+  if (d.stats) S.stats = d.stats;
+  if (d.accounts) S.accounts = d.accounts;
+}
+let es = null;
+function connect() {
+  if (es) es.close();
+  es = new EventSource('/stream?feed=' + cfg.history);
+  es.addEventListener('open', () => { $('conn').className = 'conn on'; });
+  es.addEventListener('error', () => { $('conn').className = 'conn off'; });
+  es.addEventListener('snapshot', (ev) => {
+    const d = JSON.parse(ev.data); S.skew = d.now - Date.now();
+    applyMeta(d); S.agents = new Map(d.agents.map((a) => [a.key, a]));
+    tileCache.clear(); $('main').innerHTML = ''; render(true);
+  });
+  es.addEventListener('update', (ev) => {
+    const d = JSON.parse(ev.data); S.skew = d.now - Date.now();
+    applyMeta(d);
+    const changed = new Set();
+    for (const a of d.agents) { S.agents.set(a.key, a); changed.add(a.key); }
+    render(false, changed);
+  });
+}
+
+// ------------------------------------------------------------ Rendering
+const tileCache = new Map();
+function place(parent, el, prev) { const want = prev ? prev.nextSibling : parent.firstChild; if (want !== el) parent.insertBefore(el, want); }
+function keyed(parent, sel, key, make) {
+  let el = parent.querySelector(`:scope > ${sel}[data-k="${CSS.escape(key)}"]`);
+  if (!el) { el = make(); el.dataset.k = key; }
+  return el;
+}
+function removeStale(parent, sel, keep) { for (const el of parent.querySelectorAll(`:scope > ${sel}`)) if (!keep.has(el.dataset.k)) el.remove(); }
+
+function agentVisible(a) {
+  if (!S.showMain && a.isMain) return false;
+  if (S.filter === 'active' && !isActive(a)) return false;
+  if (S.filter === 'idle' && isActive(a)) return false;
+  if (S.filter === 'err' && !a.errors) return false;
+  if (S.q) {
+    const hay = ((a.prompt || '') + ' ' + a.feed.map((e) => (e.summary || '') + ' ' + (e.text || '')).join(' ') + ' ' + (a.agentId || '')).toLowerCase();
+    if (!hay.includes(S.q.toLowerCase())) return false;
+  }
+  return true;
+}
+
+function render(full, changed) {
+  const projs = projects();
+  if (S.proj !== '*' && !projs.some((p) => p.key === S.proj)) S.proj = projs[0]?.key || '*';
+  renderTabs(projs); renderKpis(projs); renderLimits(); renderAccount(); checkWaiting();
+  const main = $('main');
+  if (!S.sessions.size) { main.innerHTML = emptyHtml(); tileCache.clear(); return; }
+  if (main.querySelector(':scope > .empty')) main.innerHTML = '';
+
+  const shownProjs = S.proj === '*' ? projs : projs.filter((p) => p.key === S.proj);
+  const keepP = new Set(); let prevP = null; const keepTiles = new Set();
+  for (const p of shownProjs) {
+    const sess = p.sessions.filter((s) => S.showEnded || sessStatus(s).cls !== 'ended' || S.proj !== '*' && p.sessions.every((x) => sessStatus(x).cls === 'ended'))
+      .sort((a, b) => (sessStatus(a).cls === 'ended') - (sessStatus(b).cls === 'ended') || b.lastSeen - a.lastSeen);
+    if (!sess.length) continue;
+    keepP.add(p.key);
+    const pel = keyed(main, '.proj', p.key, () => { const e = document.createElement('section'); e.className = 'proj'; e.innerHTML = '<h1></h1><div class="ss"></div>'; return e; });
+    place(main, pel, prevP); prevP = pel;
+    const h1 = pel.querySelector('h1');
+    h1.style.display = S.proj === '*' ? '' : 'none';
+    const h1html = `${esc(p.name)} <span>${esc(p.key === 'unknown' ? 'folder not determined yet' : p.key)}</span>`;
+    if (h1.innerHTML !== h1html) h1.innerHTML = h1html;
+    const ss = pel.querySelector('.ss'); const keepS = new Set(); let prevS = null;
+    for (const s of sess) {
+      keepS.add(s.id);
+      const sel = keyed(ss, '.sess', s.id, () => { const e = document.createElement('section'); e.className = 'sess';
+        e.innerHTML = '<div class="sh"><span class="car"></span><span class="pill"></span><span class="sid"></span><span class="info"></span><button class="btn sm ghost tcl" title="Collapse / expand all tiles of this session">⊟</button></div><div class="sb"><div class="hint"></div><div class="gs"></div></div>';
+        e.querySelector('.tcl').addEventListener('click', (ev) => { ev.stopPropagation(); collapseAll(e); });
+        e.querySelector('.sh').addEventListener('click', () => toggleSession(e.dataset.k)); return e; });
+      place(ss, sel, prevS); prevS = sel;
+      renderSession(sel, s, full, changed, keepTiles);
+    }
+    removeStale(ss, '.sess', keepS);
+  }
+  removeStale(main, '.proj', keepP);
+  for (const [k, c] of tileCache) if (!keepTiles.has(k)) { c.el.remove(); tileCache.delete(k); }
+  if (!keepP.size) main.insertAdjacentHTML('beforeend', '<div class="empty">No running sessions in this view. Turn on “Ended” to see older ones.</div>');
+}
+
+function isClosed(s) { const st = sessStatus(s).cls; return S.closed.has(s.id) || (st === 'ended' && !S.open.has(s.id)); }
+function toggleSession(id) {
+  const s = S.sessions.get(id); if (!s) return;
+  if (isClosed(s)) { S.closed.delete(id); S.open.add(id); } else { S.closed.add(id); S.open.delete(id); }
+  store.set('closed', [...S.closed].slice(-200)); render(true);
+}
+
+function renderSession(el, s, full, changed, keepTiles) {
+  const st = sessStatus(s); const closed = isClosed(s);
+  el.classList.toggle('ended', st.cls === 'ended'); el.classList.toggle('closed', closed);
+  const ags = sessionAgents(s.id);
+  const act = ags.filter(isActive).length; const cost = ags.reduce((x, a) => x + a.cost, 0);
+  const pill = el.querySelector('.pill'); pill.className = 'pill ' + st.cls; pill.textContent = st.label;
+  el.querySelector('.car').textContent = closed ? '▸' : '▾';
+  const nm = s.name || s.live?.name;
+  el.querySelector('.sid').textContent = nm ? nm : 'Session ' + s.id.slice(0, 8);
+  el.querySelector('.sid').title = 'Session-ID ' + s.id;
+  const sub = s.cwd && s.gitRoot && s.cwd !== s.gitRoot ? s.cwd.slice(s.gitRoot.length + 1) : '';
+  const acc = accountOf(s.accountDir);
+  const accChip = S.accounts.length > 1 && (acc || s.email) ? `<span class="achip${acc?.active ? '' : ' other'}" title="${esc((acc?.auth?.email || s.email || '') + (acc ? '\n' + acc.dir : ''))}">${esc(acc ? accName(acc) : s.email)}</span>` : null;
+  const bits = [accChip, s.branch ? '⎇ ' + s.branch : null, sub ? '/' + sub : null,
+    s.model ? esc(s.model) : null, s.ctxPct != null ? `context ${Math.round(s.ctxPct)}%` : null, 'since ' + clock(s.firstSeen),
+    `${ags.filter((a) => !a.isMain).length} subagents` + (act ? ` · <i>${act} active</i>` : ''), fmtCost(cost),
+    s.firstPrompt ? '“' + s.firstPrompt.slice(0, 90) + '”' : null].filter(Boolean);
+  const info = bits.map((b) => b.startsWith('“') || b.startsWith('⎇') || b.startsWith('/') ? esc(b) : b).join(' · ');
+  const ie = el.querySelector('.info'); if (ie.innerHTML !== info) ie.innerHTML = info;
+  const hint = !s.telemetry ? 'No telemetry from this session. It was probably started before setup: quit it and continue with “claude -c” in the same folder.' : '';
+  const he = el.querySelector('.hint'); he.textContent = hint; he.style.display = hint ? '' : 'none';
+  el.querySelector('.tcl').style.display = closed ? 'none' : '';
+  if (closed) return;
+
+  const gs = el.querySelector('.gs');
+  // Main agent first, then subagents/workflow agents in spawn order – they fill the row next to it
+  const visible = ags.filter(agentVisible).sort((x, y) => (y.isMain - x.isMain) || x.firstSeen - y.firstSeen);
+  const wf = [...new Set(visible.map((a) => a.runKey))].map((k) => S.runs.get(k)).filter((r) => r?.kind === 'workflow').sort((x, y) => y.firstSeen - x.firstSeen);
+  const rh = wf.map((r) => { const its = visible.filter((a) => a.runKey === r.key);
+    return `<span><b>${esc(runLabel(r))}</b> · ${its.length} agents · ${its.filter(isActive).length} active · ${fmtCost(r.cost)} · ${r.tools} tool calls${r.runId ? ' · ' + esc(r.runId) : ''}</span>`; }).join('');
+  let runs = gs.querySelector(':scope > .runs');
+  if (!runs) { runs = document.createElement('div'); runs.className = 'runs'; gs.prepend(runs); }
+  if (runs.innerHTML !== rh) runs.innerHTML = rh;
+  runs.style.display = rh ? '' : 'none';
+  let grid = gs.querySelector(':scope > .grid');
+  if (!grid) {
+    grid = document.createElement('div'); grid.className = 'grid';
+    grid.innerHTML = '<svg class="pipes" aria-hidden="true"></svg>';
+    gs.appendChild(grid); gridRO.observe(grid);
+  }
+  let pt = grid.querySelector(':scope > svg.pipes');
+  for (const a of visible) {
+    keepTiles.add(a.key);
+    let c = tileCache.get(a.key);
+    if (!c) { c = { el: document.createElement('div'), sig: '', stick: true, key: a.key }; c.el.className = 'tile'; tileCache.set(a.key, c); buildTile(c, a); }
+    else if (full || changed?.has(a.key)) updateTile(c, a);
+    else updateStatus(c, a);
+    place(grid, c.el, pt); pt = c.el;
+  }
+  grid._keys = visible.map((a) => a.key);
+  layoutGrid(grid);
+}
+
+// ------------------------------------------------------------ Tile layout (raster, drag & drop, resize, pipes)
+// A default tile is DEF_W raster columns wide; the column count is a multiple of it, so default tiles fill
+// every row exactly. tw = minimum default tile width in px, h = default height in rows.
+const GAP = 16, ROW = 20, DEF_W = 4, COLLAPSED_ROWS = 2, MIN_W = 2, MIN_H = 5;
+const SIZES = { dense: { tw: 280, h: 7 }, '': { tw: 380, h: 11 }, large: { tw: 520, h: 15 } };
+const TL = store.get('tl', {}); // agent key -> { x, y, w, h, c } (position, size, collapsed)
+function saveTL() {
+  const ks = Object.keys(TL); for (const k of ks.slice(0, Math.max(0, ks.length - 600))) delete TL[k];
+  store.set('tl', TL);
+}
+const tlOf = (k) => TL[k] || (TL[k] = {});
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function geom(grid) {
+  const W = grid.clientWidth; const sz = SIZES[S.size] || SIZES[''];
+  const cols = DEF_W * Math.max(1, Math.floor((W + GAP) / (sz.tw + GAP)));
+  return { W, cols, colW: (W - (cols - 1) * GAP) / cols };
+}
+const rectOf = (p, g) => ({ l: p.x * (g.colW + GAP), t: p.y * (ROW + GAP), w: p.w * g.colW + (p.w - 1) * GAP, h: p.h * ROW + (p.h - 1) * GAP });
+function tileDims(k, cols) {
+  const t = TL[k] || {}; const d = SIZES[S.size] || SIZES[''];
+  return { w: Math.min(cols, Math.max(MIN_W, t.w || DEF_W)), h: t.c ? COLLAPSED_ROWS : Math.max(MIN_H, t.h || d.h) };
+}
+// Moved/resized tiles keep their cell (pushed down on collision); all others take the first free
+// slot row by row, so new subagents fill the row next to the main agent before wrapping.
+function pack(items, cols, pin) {
+  const occ = []; const out = new Map();
+  const row = (y) => occ[y] || (occ[y] = new Uint8Array(cols));
+  const fits = (x, y, w, h) => { for (let j = y; j < y + h; j++) { const r = row(j); for (let i = x; i < x + w; i++) if (r[i]) return false; } return true; };
+  const mark = (k, x, y, w, h) => { for (let j = y; j < y + h; j++) { const r = row(j); for (let i = x; i < x + w; i++) r[i] = 1; } out.set(k, { x, y, w, h }); };
+  const pinned = pin && items.find((it) => it.key === pin.key);
+  if (pinned) { const w = Math.min(cols, pin.w ?? pinned.w), h = pin.h ?? pinned.h; mark(pinned.key, clamp(pin.x, 0, cols - w), Math.max(0, pin.y), w, h); }
+  for (const it of items.filter((x) => x.pos && x !== pinned).sort((a, b) => a.pos.y - b.pos.y || a.pos.x - b.pos.x)) {
+    const x = clamp(it.pos.x, 0, cols - it.w); let y = Math.max(0, it.pos.y);
+    while (!fits(x, y, it.w, it.h)) y++;
+    mark(it.key, x, y, it.w, it.h);
+  }
+  for (const it of items) {
+    if (out.has(it.key)) continue;
+    for (let y = 0, done = false; !done; y++) for (let x = 0; x + it.w <= cols; x++) if (fits(x, y, it.w, it.h)) { mark(it.key, x, y, it.w, it.h); done = true; break; }
+  }
+  return out;
+}
+function layoutGrid(grid, animate = true) {
+  if (!grid._keys) return;
+  const g = geom(grid); if (!g.W) return;
+  grid._g = g;
+  const tpl = `repeat(${g.cols}, minmax(0, 1fr))`; if (grid.style.gridTemplateColumns !== tpl) grid.style.gridTemplateColumns = tpl;
+  const items = grid._keys.map((k) => { const t = TL[k] || {}; return { key: k, ...tileDims(k, g.cols), pos: t.x != null ? { x: t.x, y: t.y } : null }; });
+  const L = pack(items, g.cols, S.drag?.grid === grid ? S.drag.pin : null); grid._L = L;
+  const moves = [];
+  for (const [k, p] of L) {
+    const c = tileCache.get(k); if (!c) continue;
+    const area = `${p.y + 1} / ${p.x + 1} / span ${p.h} / span ${p.w}`; if (c.area === area) continue;
+    moves.push([c, area, animate && c.area && c.el.isConnected && S.drag?.key !== k ? c.el.getBoundingClientRect() : null]);
+  }
+  for (const [c, area] of moves) { c.el.style.gridArea = area; c.area = area; }
+  for (const [c, , r0] of moves) { // FLIP: slide displaced tiles into their new cell
+    if (!r0) continue; const r1 = c.el.getBoundingClientRect(); const dx = r0.left - r1.left, dy = r0.top - r1.top;
+    if (Math.abs(dx) + Math.abs(dy) > 1) c.el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.7,.3,1)' });
+  }
+  drawPipes(grid);
+}
+const gridRO = new ResizeObserver((ents) => { for (const e of ents) { const gr = e.target; if (!gr._g || Math.abs(gr.clientWidth - gr._g.W) >= 1) layoutGrid(gr, false); } });
+function relayoutAll() { for (const gr of document.querySelectorAll('#main .grid')) layoutGrid(gr); }
+
+// Pipes: drawn behind the tiles, so they only show in the gaps – parent → child (nested subagents → their parent)
+const r1 = (n) => Math.round(n * 10) / 10;
+function rpath(pts, r = 9) {
+  let d = `M${r1(pts[0][0])},${r1(pts[0][1])}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+    const l1 = Math.hypot(x1 - x0, y1 - y0), l2 = Math.hypot(x2 - x1, y2 - y1); const rr = Math.min(r, l1 / 2, l2 / 2);
+    if (!(rr > 0.5)) { d += ` L${r1(x1)},${r1(y1)}`; continue; }
+    d += ` L${r1(x1 - (x1 - x0) / l1 * rr)},${r1(y1 - (y1 - y0) / l1 * rr)} Q${r1(x1)},${r1(y1)} ${r1(x1 + (x2 - x1) / l2 * rr)},${r1(y1 + (y2 - y1) / l2 * rr)}`;
+  }
+  const e = pts[pts.length - 1]; return d + ` L${r1(e[0])},${r1(e[1])}`;
+}
+function pipePoints(P, C) {
+  const pb = P.t + P.h, cb = C.t + C.h, pr = P.l + P.w, cr = C.l + C.w;
+  const pcx = P.l + P.w / 2, ccx = C.l + C.w / 2;
+  if (C.t >= pb - 1 || cb <= P.t + 1) {
+    const below = C.t >= pb - 1;
+    const y0 = below ? pb : P.t, y1 = below ? C.t : cb;
+    const ovL = Math.max(P.l, C.l), ovR = Math.min(pr, cr);
+    if (ovR - ovL >= 40) { const x = (ovL + ovR) / 2; return [[x, y0], [x, y1]]; } // stacked: straight drop
+    const gy = below ? C.t - GAP / 2 : cb + GAP / 2; // run along the gap next to the child's row
+    return [[pcx, y0], [pcx, gy], [ccx, gy], [ccx, y1]];
+  }
+  const ovT = Math.max(P.t, C.t), ovB = Math.min(pb, cb); const y = ovT + Math.min(26, (ovB - ovT) / 2); // side by side: at header height
+  return C.l >= pr ? [[pr, y], [C.l, y]] : [[P.l, y], [cr, y]];
+}
+function drawPipes(grid) {
+  const svg = grid.querySelector(':scope > svg.pipes'); const L = grid._L, g = grid._g; if (!svg || !L) return;
+  const keys = grid._keys; const ags = keys.map((k) => S.agents.get(k));
+  const main = ags.find((a) => a?.isMain)?.key; const byAid = new Map();
+  for (const a of ags) if (a?.agentId) byAid.set(a.agentId, a.key);
+  let po = '', pi = '', pf = '', pc = '';
+  for (const a of ags) {
+    if (!a || a.isMain) continue;
+    const pk = (a.parentAgentId && byAid.get(a.parentAgentId)) || main;
+    if (!pk || pk === a.key || !L.get(pk) || !L.get(a.key)) continue;
+    const pts = pipePoints(rectOf(L.get(pk), g), rectOf(L.get(a.key), g)); const d = rpath(pts);
+    po += `<path class="po" d="${d}"/>`; pi += `<path class="pi" d="${d}"/>`;
+    if (isActive(a)) pf += `<path class="pf" d="${d}"/>`; else if (a.errors) pf += `<path class="pe" d="${d}"/>`;
+    for (const [x, y] of [pts[0], pts[pts.length - 1]]) pc += `<circle cx="${r1(x)}" cy="${r1(y)}" r="5.5"/>`;
+  }
+  const html = po + pc + pi + pf;
+  if (svg._html !== html) { svg.innerHTML = html; svg._html = html; }
+}
+
+function toggleCollapse(key) {
+  const t = tlOf(key); t.c = !t.c; saveTL();
+  const c = tileCache.get(key); if (!c) return;
+  setCollapsedUi(c); if (c.el.parentElement) layoutGrid(c.el.parentElement);
+}
+function setCollapsedUi(c) {
+  const col = !!TL[c.key]?.c; c.el.classList.toggle('collapsed', col);
+  const b = c.el.querySelector('.cl'); const txt = col ? '▸' : '▾'; if (b.textContent !== txt) { b.textContent = txt; b.title = col ? 'Expand' : 'Collapse'; }
+}
+function collapseAll(sessEl) {
+  const grid = sessEl.querySelector('.grid'); const keys = grid?._keys || []; if (!keys.length) return;
+  const to = keys.some((k) => !TL[k]?.c);
+  for (const k of keys) { tlOf(k).c = to; const c = tileCache.get(k); if (c) setCollapsedUi(c); }
+  saveTL(); layoutGrid(grid);
+}
+
+// Nearest candidate within tol raster units, else plain rounding
+function snap(v, cands, tol) { let best = Math.round(v), bd = tol + 1e-9; for (const c of cands) { const dd = Math.abs(c - v); if (dd <= bd) { bd = dd; best = c; } } return best; }
+// Drag the header to move a tile, the corner handle to resize it; both snap to the raster.
+function tileGesture(ev, c, mode) {
+  const grid = c.el.parentElement; if (!grid?._L || !grid._L.get(c.key)) return;
+  const sx = ev.clientX, sy = ev.clientY; let d = null; let ph = null;
+  const begin = () => {
+    const g = grid._g; const gr = grid.getBoundingClientRect(); const p = grid._L.get(c.key); const r = rectOf(p, g);
+    const others = [...grid._L].filter(([k]) => k !== c.key).map(([, q]) => q);
+    const xs = [...new Set([...Array(g.cols / DEF_W + 1).keys()].map((i) => i * DEF_W).concat(others.flatMap((q) => [q.x, q.x + q.w])))];
+    const ys = [...new Set([0, ...others.flatMap((q) => [q.y, q.y + q.h])])];
+    d = { xs, ys, key: c.key, grid, pin: { key: c.key, x: p.x, y: p.y, ...(mode === 'size' ? { w: p.w, h: p.h } : {}) }, offX: sx - gr.left - r.l, offY: sy - gr.top - r.t, p0: p };
+    S.drag = d; c.el.classList.add(mode === 'move' ? 'dragging' : 'resizing'); document.body.classList.add('dragging', mode);
+    if (mode === 'move') { ph = document.createElement('div'); ph.className = 'ph'; grid.appendChild(ph); }
+  };
+  const update = (e) => {
+    const g = grid._g; const gr = grid.getBoundingClientRect(); const cw = g.colW + GAP, ch = ROW + GAP;
+    const lx = e.clientX - gr.left, ly = e.clientY - gr.top;
+    if (mode === 'move') {
+      const w = grid._L.get(c.key).w;
+      const fx = (lx - d.offX) / cw, fy = (ly - d.offY) / ch; // magnetic: left or right edge, top edge
+      const sx2 = snap(fx, d.xs, 1), sxr = snap(fx + w, d.xs, 1) - w;
+      const nx = clamp(Math.abs(sxr - fx) < Math.abs(sx2 - fx) ? sxr : sx2, 0, g.cols - w), ny = Math.max(0, snap(fy, d.ys, 2));
+      if (nx !== d.pin.x || ny !== d.pin.y) { d.pin.x = nx; d.pin.y = ny; layoutGrid(grid); }
+      const r = rectOf(grid._L.get(c.key), g);
+      c.el.style.transform = `translate(${lx - d.offX - r.l}px, ${ly - d.offY - r.t}px)`;
+      Object.assign(ph.style, { left: r.l + 'px', top: r.t + 'px', width: r.w + 'px', height: r.h + 'px' });
+    } else {
+      const r0 = rectOf(d.p0, g);
+      const nw = clamp(snap(d.pin.x + (lx - r0.l + GAP) / cw, d.xs, 1) - d.pin.x, Math.min(MIN_W, g.cols), g.cols - d.pin.x);
+      const nh = Math.max(MIN_H, snap(d.pin.y + (ly - r0.t + GAP) / ch, d.ys, 2) - d.pin.y);
+      if (nw !== d.pin.w || nh !== d.pin.h) { d.pin.w = nw; d.pin.h = nh; layoutGrid(grid); }
+    }
+  };
+  const move = (e) => {
+    if (!d) { if (mode === 'move' && Math.hypot(e.clientX - sx, e.clientY - sy) < 5) return; begin(); }
+    update(e);
+  };
+  const end = () => {
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+    if (!d) return;
+    const p = grid._L.get(c.key); const t = tlOf(c.key); t.x = p.x; t.y = p.y; if (mode === 'size') { t.w = p.w; t.h = p.h; }
+    saveTL(); S.drag = null; ph?.remove();
+    c.el.classList.remove('dragging', 'resizing'); document.body.classList.remove('dragging', 'move', 'size');
+    if (mode === 'move') {
+      c.dragged = true; const tr = c.el.style.transform; c.el.style.transform = '';
+      if (tr) c.el.animate([{ transform: tr }, { transform: 'none' }], { duration: 160, easing: 'cubic-bezier(.2,.7,.3,1)' });
+    }
+    layoutGrid(grid);
+  };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+}
+// Autoscroll also when a feed first gets a size (new tile, reopened session, expanded or resized tile)
+const feedRO = new ResizeObserver((ents) => { if (!cfg.autoscroll) return; for (const e of ents) if (e.target._c?.stick) e.target.scrollTop = e.target.scrollHeight; });
+
+function buildTile(c, a) {
+  c.el.innerHTML = '<div class="th" title="Click: full feed · Drag: move"><div class="t1"><button class="cl" title="Collapse">▾</button><span class="dot"></span><div class="title"></div><div class="nums"></div></div><div class="meta"></div></div><div class="prompt"></div><div class="feed-wrap"><div class="feed"></div><button class="jump" title="Scroll to the newest entry">↓ latest</button></div><div class="rz" title="Drag to resize"></div>';
+  const th = c.el.querySelector('.th');
+  th.addEventListener('click', (ev) => { if (c.dragged) { c.dragged = false; return; } if (!ev.target.closest('.cl')) openDetail(a.key); });
+  th.addEventListener('pointerdown', (ev) => { c.dragged = false; if (ev.button !== 0 || ev.target.closest('.cl')) return; ev.preventDefault(); tileGesture(ev, c, 'move'); });
+  c.el.querySelector('.cl').addEventListener('click', (ev) => { ev.stopPropagation(); toggleCollapse(a.key); });
+  c.el.querySelector('.rz').addEventListener('pointerdown', (ev) => { if (ev.button !== 0) return; ev.preventDefault(); ev.stopPropagation(); tileGesture(ev, c, 'size'); });
+  const feed = c.el.querySelector('.feed');
+  feed._c = c; feedRO.observe(feed);
+  feed.addEventListener('scroll', () => {
+    c.stick = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 30;
+    if (c.stick) c.el.classList.remove('unstuck');
+  });
+  c.el.querySelector('.jump').addEventListener('click', () => { feed.scrollTop = feed.scrollHeight; c.stick = true; c.el.classList.remove('unstuck'); });
+  updateTile(c, a);
+}
+function metaText(a) {
+  const parts = [];
+  const run = S.runs.get(a.runKey); if (run?.kind === 'workflow') parts.push(run.name && run.name !== 'custom' ? run.name : 'workflow');
+  if (!a.isMain) parts.push(a.type || 'Subagent');
+  if (a.agentId) parts.push(a.agentId.slice(0, 12));
+  if (a.parentAgentId) parts.push('↑ ' + a.parentAgentId.slice(0, 8));
+  if (a.model) parts.push(a.model.replace(/^claude-/, ''));
+  parts.push(isActive(a) ? 'running for ' + fmtDur(nowSrv() - a.firstSeen) : 'idle for ' + fmtDur(nowSrv() - a.lastSeen));
+  return parts.join(' · ');
+}
+function updateStatus(c, a) {
+  setCollapsedUi(c);
+  c.el.classList.toggle('active', isActive(a)); c.el.classList.toggle('err', a.errors > 0); c.el.classList.toggle('main', !!a.isMain);
+  const m = c.el.querySelector('.meta'); const txt = metaText(a); if (m.textContent !== txt) m.textContent = txt;
+}
+function updateTile(c, a) {
+  updateStatus(c, a);
+  const t = c.el.querySelector('.title'); t.textContent = agentTitle(a); t.title = a.prompt || '';
+  c.el.querySelector('.nums').innerHTML = `<span title="Tool calls">⚒ ${a.tools}</span><span title="Tokens in/out">${fmtTok(a.tokIn + a.tokCache)}/${fmtTok(a.tokOut)}</span><span title="Cost">${fmtCost(a.cost)}</span>` + (a.errors ? `<span class="e" title="Errors">✕ ${a.errors}</span>` : '');
+  const p = c.el.querySelector('.prompt');
+  if (a.isMain) p.style.display = 'none';
+  else if (a.prompt) { p.className = 'prompt'; p.textContent = a.prompt; }
+  else { p.className = 'prompt none'; p.textContent = 'Prompt not received yet'; }
+  const feed = c.el.querySelector('.feed');
+  const sig = a.feedLen + ':' + a.feed.map((e) => e.t + (e.ok ?? '') + (e.outLen ?? '') + (e.summary || '').length).join('');
+  if (sig !== c.sig) {
+    c.sig = sig;
+    const grew = c.n != null && a.feedLen > c.n; c.n = a.feedLen;
+    feed.innerHTML = (a.feedLen > a.feed.length ? `<div class="more">… ${a.feedLen - a.feed.length} older entries – click the tile</div>` : '') + a.feed.map((e) => entryHtml(e, false)).join('');
+    if (cfg.autoscroll && c.stick) feed.scrollTop = feed.scrollHeight;
+    else if (grew && feed.scrollHeight - feed.scrollTop - feed.clientHeight >= 30) c.el.classList.add('unstuck');
+  }
+}
+const tsHtml = (e) => cfg.timestamps && e.ts ? `<span class="tm">${new Date(e.ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>` : '';
+function entryHtml(e, full) {
+  if (e.t === 'tool') {
+    const st = e.ok === true ? `<span class="st ok">✓ ${fmtMs(e.ms)}</span>` : e.ok === false ? `<span class="st bad">✕ ${fmtMs(e.ms)}</span>` : '<span class="st run">…</span>';
+    let out = '';
+    const n = cfg.outLines;
+    if (e.output != null && e.output !== '' && (full || n > 0)) {
+      const lines = full ? e.output : e.output.split('\n').slice(0, n).join('\n');
+      const cut = !full && (e.outLen > e.output.length || e.output.split('\n').length > n || lines.length > n * 70);
+      out = `<pre class="${e.outputKind === 'diff' ? 'diff' : ''}${cut ? ' cut' : ''}">${esc(lines)}</pre>` + (cut ? `<div class="more">… truncated (${e.outLen} chars)</div>` : '') + (e.srcTrunc ? '<div class="more">cut off by Claude Code at its content limit</div>' : '');
+    }
+    if (e.error) out += `<pre style="border-left-color:var(--err);color:var(--err)">${esc(e.error)}</pre>`;
+    if (full && e.input) out += `<pre class="inp">${esc(JSON.stringify(e.input, null, 2))}</pre>`;
+    return `<div class="ent tool"><div class="h">${tsHtml(e)}<span class="k">▸ ${esc(e.name)}</span><span class="s">${esc(e.summary)}</span>${st}</div>${out}</div>`;
+  }
+  const sym = { text: '◆', user: '›', error: '!', note: '·' }[e.t] || '·';
+  const txt = full ? e.text : (e.text || '').slice(0, 900);
+  return `<div class="ent ${e.t}"><div class="h">${tsHtml(e)}<span class="k" style="color:inherit">${sym}</span><span class="body">${esc(txt)}</span></div></div>`;
+}
+
+function projDot(p) {
+  const sts = p.sessions.map((s) => sessStatus(s).cls);
+  if (sts.includes('wait')) return 'wait';
+  if (p.sessions.some((s) => sessionAgents(s.id).some(isActive)) || sts.includes('busy')) return 'busy';
+  if (sts.every((x) => x === 'ended')) return 'ended';
+  return '';
+}
+function renderTabs(projs) {
+  const tab = (key, inner, title) => `<button class="tab ${S.proj === key ? 'sel' : ''}" data-k="${esc(key)}" title="${esc(title || '')}">${inner}</button>`;
+  const html = tab('*', `<span class="nm">All</span><span class="n">${projs.length}</span>`, 'All projects') + projs.map((p) => {
+    const live = p.sessions.filter((s) => sessStatus(s).cls !== 'ended').length;
+    const br = [...new Set(p.sessions.filter((s) => sessStatus(s).cls !== 'ended').map((s) => s.branch).filter(Boolean))].slice(0, 2).join(', ');
+    return tab(p.key, `<span class="sd ${projDot(p)}"></span><span class="nm">${esc(p.name)}</span>${br ? `<span class="br">${esc(br)}</span>` : ''}<span class="n">${live || ''}</span>`, p.key);
+  }).join('');
+  if ($('tabs').innerHTML !== html) $('tabs').innerHTML = html;
+}
+$('tabs').addEventListener('click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; S.proj = b.dataset.k; store.set('proj', S.proj); render(true); });
+
+// ------------------------------------------------------------ Limits & accounts
+function fmtReset(ts) {
+  if (!ts) return '';
+  const d = new Date(ts), n = nowSrv();
+  const hm = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  if (ts - n < 20 * 3600000) return hm;
+  return d.toLocaleDateString(undefined, { weekday: 'short' }).replace('.', '') + ' ' + hm;
+}
+// One limit bar. "at" = time of the data (for "stale")
+function limParts(label, w, windowMs, at) {
+  const n = nowSrv();
+  if (!w) return { cls: 'lim none', html: `<span class="lb">${label}</span><span class="pc">–</span>`,
+    tip: 'No data yet. Limits arrive via the status line as soon as a terminal session of this account receives a response (Pro/Max only).' };
+  if (w.resetsAt && w.resetsAt <= n) return { cls: 'lim none', html: `<span class="lb">${label}</span><span class="pc">0%</span><span class="rs">new window</span>`,
+    tip: 'The window has reset in the meantime. The new value arrives with the next response.' };
+  const pct = Math.max(0, Math.min(100, w.pct));
+  let cls = 'lim' + (pct >= 90 ? ' hi' : pct >= 70 ? ' mid' : '');
+  const stale = at && n - at > 15 * 60000; if (stale) cls += ' stale';
+  const pace = w.resetsAt && windowMs ? Math.max(0, Math.min(100, 100 - (w.resetsAt - n) / windowMs * 100)) : null;
+  const html = `<span class="lb">${label}</span><span class="bar"><span class="fill" style="width:${pct}%"></span>${pace != null ? `<span class="pace" style="left:calc(${pace}% - 1px)"></span>` : ''}</span>` +
+    `<span class="pc">${Math.round(pct)}%</span><span class="rs">↻ ${esc(fmtReset(w.resetsAt))}</span>`;
+  const tip = `${Math.round(w.pct)} % used · resets ${new Date(w.resetsAt).toLocaleString(undefined, { weekday: 'long', hour: '2-digit', minute: '2-digit' })}` +
+    (pace != null ? `\nMarker = time elapsed in the window (${Math.round(pace)} %). Bar longer than the marker: you are using it faster than an even pace.` : '') +
+    (at ? `\nAs of: ${new Date(at).toLocaleTimeString(undefined)}${stale ? ' (older than 15 min – no terminal session of this account active?)' : ''}` : '');
+  return { cls, html, tip };
+}
+function limHtml(el, label, w, windowMs, at) {
+  const p = limParts(label, w, windowMs, at);
+  if (el.className !== p.cls) el.className = p.cls;
+  if (el.innerHTML !== p.html) el.innerHTML = p.html;
+  el.title = p.tip;
+}
+const limInline = (label, w, windowMs, at) => { const p = limParts(label, w, windowMs, at); return `<span class="${p.cls}" title="${esc(p.tip)}">${p.html}</span>`; };
+
+const activeAccount = () => S.accounts.find((a) => a.active) || S.accounts.find((a) => a.isDefault) || null;
+const accountOf = (dir) => S.accounts.find((a) => a.dir === dir) || null;
+const PLAN = { max: 'Max', pro: 'Pro', team: 'Team', enterprise: 'Enterprise', free: 'Free' };
+const planName = (a) => (a?.auth?.plan ? (PLAN[String(a.auth.plan).toLowerCase()] || a.auth.plan) : null);
+const accName = (a) => a ? (a.label || 'Account') : 'Account';
+
+function renderLimits() {
+  const a = activeAccount(); const L = a?.limits || {};
+  if (L.spend && !L.fiveHour && !L.sevenDay) {
+    const sp = L.spend;
+    limHtml($('lim5'), 'Budget' + (sp.usedUsd != null ? ` $${sp.usedUsd.toFixed(0)}/${sp.limitUsd?.toFixed(0)}` : ''), sp, null, L.at);
+    $('lim7').style.display = 'none';
+    return;
+  }
+  $('lim7').style.display = '';
+  limHtml($('lim5'), '5 h', L.fiveHour, 5 * 3600000, L.at);
+  limHtml($('lim7'), 'Week', L.sevenDay, 7 * 24 * 3600000, L.at);
+}
+function avatar(a) {
+  const s = (a?.label || a?.auth?.email || '?').trim();
+  return esc(s[0] ? s[0].toUpperCase() : '?');
+}
+function renderAccount() {
+  const a = activeAccount(); const el = $('acct');
+  let html, tip, off = false;
+  if (!a) { off = true; html = '<span class="av">?</span><span class="em">Loading accounts …</span>'; tip = ''; }
+  else {
+    const au = a.auth; const plan = planName(a);
+    off = !au?.loggedIn;
+    const who = au?.loggedIn ? (au.email || 'logged in') : 'not logged in';
+    html = `<span class="av">${avatar(a)}</span><span class="nm2">${esc(accName(a))}</span><span class="em">${esc(who)}</span>${plan ? `<span class="plan">${esc(plan)}</span>` : ''}<span class="car2">▾</span>`;
+    tip = `Active account for newly started sessions: ${accName(a)}\n${a.dir}` + (au?.org ? `\nOrganization: ${au.org}` : '') + '\nClick to switch';
+  }
+  const cls = 'acct' + (off ? ' off' : '') + (S.menuOpen ? ' open' : '');
+  if (el.className !== cls) el.className = cls;
+  if (el.innerHTML !== html) el.innerHTML = html;
+  el.title = tip;
+  if (S.menuOpen) renderAccountMenu();
+}
+
+function renderAccountMenu() {
+  const m = $('acctMenu');
+  const rows = S.accounts.map((a) => {
+    const au = a.auth || {}; const plan = planName(a); const L = a.limits || {};
+    const btns = [];
+    if (!a.active) btns.push(`<button class="btn sm pri" data-act="activate" data-dir="${esc(a.dir)}">Activate</button>`);
+    if (!a.configured) btns.push(`<button class="btn sm" data-act="setup" data-dir="${esc(a.dir)}" title="Add telemetry and the status line to this account dir">Set up</button>`);
+    if (!au.loggedIn) btns.push(`<button class="btn sm" data-act="login" data-dir="${esc(a.dir)}">Log in …</button>`);
+    btns.push(`<button class="btn sm ghost" data-act="rename" data-dir="${esc(a.dir)}" title="Rename">✎</button>`);
+    const warn = !a.configured ? '<span class="wn">not set up – no tiles/limits</span>' : !a.statusLine ? '<span class="wn">no limits (status line)</span>' : '';
+    return `<div class="arow${a.active ? ' act' : ''}">
+      <div class="ar1"><span class="sel-dot">${a.active ? '●' : '○'}</span><span class="av">${avatar(a)}</span>
+        <div class="who"><div><b>${esc(accName(a))}</b>${plan ? ` <span class="plan">${esc(plan)}</span>` : ''}${a.sessionsLive ? ` <span class="ses">${a.sessionsLive} Session${a.sessionsLive > 1 ? 's' : ''} active</span>` : ''}</div>
+          <div class="sub">${au.loggedIn ? esc(au.email || 'logged in') + (au.org ? ' · ' + esc(au.org) : '') : '<span class="wn">not logged in</span>'} · <span class="dir">${esc(a.dir.replace(/^.*\/(\.claude[^/]*)$/, '~/$1'))}</span></div></div>
+        <div class="btns">${btns.join('')}</div></div>
+      <div class="ar2">${limInline('5 h', L.fiveHour, 5 * 3600000, L.at)}${limInline('Week', L.sevenDay, 7 * 24 * 3600000, L.at)}${warn}</div>
+      ${S.loginFor === a.dir ? `<div class="login">Run in a terminal, then log in in the browser${au.email ? '' : ' (with the intended account)'}:<code>${esc(a.loginCommand)}</code><button class="btn sm" data-act="copy" data-cmd="${esc(a.loginCommand)}">Copy</button></div>` : ''}
+    </div>`;
+  }).join('');
+  const html = `<div class="mh">Account for new sessions</div>${rows || '<div class="sub" style="padding:10px 14px">No accounts found.</div>'}
+    <div class="mf">
+      <form id="addAcc"><input id="addLabel" placeholder="Name for a new account, e.g. Pro 4" maxlength="40"><button class="btn sm" type="submit">+ Add account</button></form>
+      <div class="hint2">Applies to every <b>newly started</b> <code>claude</code> in a terminal (open a new terminal after setup). Running sessions keep their account. The desktop app always uses the default account.</div>
+      ${S.menuMsg ? `<div class="msg">${esc(S.menuMsg)}</div>` : ''}
+    </div>`;
+  if (m.dataset.h !== html) {
+    const focused = document.activeElement?.id === 'addLabel' ? $('addLabel').value : null;
+    m.innerHTML = html; m.dataset.h = html;
+    if (focused != null) { $('addLabel').value = focused; $('addLabel').focus(); }
+  }
+}
+async function api(pathname, body) {
+  const r = await fetch(pathname, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tiles': '1' }, body: JSON.stringify(body || {}) });
+  let d = {}; try { d = await r.json(); } catch { /* leer */ }
+  if (!r.ok) throw new Error(d.error || d.out || r.statusText);
+  return d;
+}
+function toggleMenu(open) {
+  S.menuOpen = open ?? !S.menuOpen; S.menuMsg = ''; if (!S.menuOpen) S.loginFor = null;
+  $('acctMenu').style.display = S.menuOpen ? 'block' : 'none';
+  if (S.menuOpen) { api('/api/accounts/refresh').catch(() => {}); }
+  renderAccount();
+}
+$('acct').addEventListener('click', (ev) => { ev.stopPropagation(); toggleSettings(false); toggleMenu(); });
+document.addEventListener('click', (ev) => { if (S.menuOpen && !$('acctMenu').contains(ev.target)) toggleMenu(false); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && S.menuOpen) toggleMenu(false); });
+$('acctMenu').addEventListener('click', async (ev) => {
+  ev.stopPropagation(); // keep the menu open even if it re-renders on click
+  const b = ev.target.closest('button[data-act]'); if (!b) return;
+  ev.preventDefault();
+  const dir = b.dataset.dir; const a = accountOf(dir);
+  try {
+    if (b.dataset.act === 'activate') { await api('/api/accounts/activate', { dir }); S.menuMsg = `“${accName(a)}” is now active – applies from the next start of claude.`; }
+    if (b.dataset.act === 'setup') { S.menuMsg = 'Setting up …'; renderAccountMenu(); const r = await api('/api/accounts/setup', { dir }); S.menuMsg = (r.out || '').trim().split('\n').pop(); }
+    if (b.dataset.act === 'login') { S.loginFor = S.loginFor === dir ? null : dir; }
+    if (b.dataset.act === 'copy') { try { await navigator.clipboard.writeText(b.dataset.cmd); S.menuMsg = 'Command copied.'; } catch { S.menuMsg = 'Copying not allowed – please select the command.'; } }
+    if (b.dataset.act === 'rename') { const n = prompt('New name for the account:', accName(a)); if (n && n.trim()) await api('/api/accounts/rename', { dir, label: n.trim() }); }
+  } catch (e) { S.menuMsg = 'Error: ' + e.message; }
+  renderAccountMenu();
+});
+$('acctMenu').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const label = $('addLabel').value.trim(); if (!label) return;
+  try {
+    const r = await api('/api/accounts/add', { label });
+    S.loginFor = r.dir; S.menuMsg = `Account “${label}” created (${r.dir}). Now log in:`;
+  } catch (e) { S.menuMsg = 'Error: ' + e.message; }
+  renderAccountMenu();
+});
+
+// ------------------------------------------------------------ Waiting: tab title & desktop notifications
+const prevWait = new Map(); let waitPrimed = false;
+// Short two-tone chime, synthesized (no audio file). Browsers only allow audio after a user
+// gesture on the page, so the context is (re)started on the first click/key press.
+let audioCtx = null;
+function audio() {
+  if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } }
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  return audioCtx;
+}
+function chime() {
+  const ac = audio(); if (!ac || ac.state !== 'running') return;
+  const t0 = ac.currentTime + 0.02;
+  [[880, 0], [1318.5, 0.14]].forEach(([f, dt]) => {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0, t0 + dt);
+    g.gain.linearRampToValueAtTime(0.18 * cfg.soundVol, t0 + dt + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.45);
+    o.connect(g).connect(ac.destination); o.start(t0 + dt); o.stop(t0 + dt + 0.5);
+  });
+}
+for (const evName of ['pointerdown', 'keydown']) document.addEventListener(evName, () => { if (cfg.sound) audio(); }, { capture: true });
+let lastChime = 0;
+
+function checkWaiting() {
+  let total = 0, newWaits = 0;
+  for (const s of S.sessions.values()) {
+    const st = sessStatus(s); const w = st.cls === 'wait';
+    if (w) total++;
+    const fresh = w && waitPrimed && !prevWait.get(s.id);
+    if (fresh) newWaits++;
+    if (fresh && cfg.notify && 'Notification' in window && Notification.permission === 'granted') {
+      const n = new Notification('Claude is waiting for you', { body: `${s.projectName || 'Session'} · ${s.name || s.live?.name || s.id.slice(0, 8)}\n${st.label}`, tag: 'wait-' + s.id });
+      n.onclick = () => { window.focus(); S.proj = projKey(s); store.set('proj', S.proj); render(true); n.close(); };
+    }
+    prevWait.set(s.id, w);
+  }
+  if (S.sessions.size) waitPrimed = true; // first data only primes, so a reload doesn't fire old waits
+  if (newWaits && cfg.sound && Date.now() - lastChime > 3000) { lastChime = Date.now(); chime(); } // one chime per burst
+  const t = (cfg.titleBadge && total ? `(${total}) ` : '') + 'tessera · Claude Code';
+  if (document.title !== t) document.title = t;
+}
+
+function renderKpis(projs) {
+  const sids = new Set((S.proj === '*' ? projs : projs.filter((p) => p.key === S.proj)).flatMap((p) => p.sessions.map((s) => s.id)));
+  let act = 0, cost = 0, n = 0, wait = 0;
+  for (const a of S.agents.values()) { if (!sids.has(a.sessionId)) continue; if (!a.isMain) n++; if (isActive(a)) act++; cost += a.cost; }
+  for (const id of sids) if (sessStatus(S.sessions.get(id)).cls === 'wait') wait++;
+  $('kpis').innerHTML = (wait ? `<span style="color:var(--warn)"><b style="color:var(--warn)">${wait}</b> waiting for you</span>` : '') +
+    `<span><b>${n}</b> subagents</span><span><b>${act}</b> active</span><span><b>${fmtCost(cost)}</b></span>`;
+}
+
+function emptyHtml() {
+  return `<div class="empty"><h3>No Claude Code session seen yet</h3>
+  After <code>node setup.js install</code>, every <b>newly started</b> Claude Code session sends its data here. Quit sessions that are already running once and continue them with <code>claude -c</code>.<br><br>
+  Each project (git repo) gets a tab, each session a section, each subagent a tile.<br><br>
+  OTLP endpoint: <code>${esc(location.origin)}</code> · protocol <code>http/json</code> · session status: ${esc(S.stats.poll || '–')}</div>`;
+}
+
+// ------------------------------------------------------------ Detail view
+async function openDetail(key) {
+  const r = await fetch('/api/agent?key=' + encodeURIComponent(key)); if (!r.ok) return;
+  const a = await r.json();
+  $('dTitle').textContent = agentTitle(a);
+  $('dMeta').textContent = metaText(a) + ` · ${a.tools} tools · ${fmtTok(a.tokIn + a.tokCache)} in / ${fmtTok(a.tokOut)} out · ${fmtCost(a.cost)} · ${a.requests} requests`;
+  $('dBody').innerHTML = (a.prompt && !a.isMain ? `<div class="prompt">${esc(a.prompt)}</div>` : '') +
+    (a.truncatedFeed ? '<div class="more">Older entries were discarded (per-agent limit).</div>' : '') +
+    `<div class="feed">${a.feed.map((e) => entryHtml(e, true)).join('')}</div>`;
+  $('dlg').showModal();
+}
+$('dClose').addEventListener('click', () => $('dlg').close());
+$('dlg').addEventListener('click', (ev) => { if (ev.target === $('dlg')) $('dlg').close(); });
+
+// ------------------------------------------------------------ Controls
+$('filter').addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (!b) return; S.filter = b.dataset.v; [...$('filter').children].forEach((x) => x.classList.toggle('sel', x === b)); render(true); });
+function applySize() {
+  document.body.classList.toggle('dense', S.size === 'dense'); document.body.classList.toggle('large', S.size === 'large');
+  [...$('size').children].forEach((x) => x.classList.toggle('sel', x.dataset.v === S.size));
+}
+$('size').addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (!b) return; S.size = b.dataset.v; store.set('size', S.size); applySize(); relayoutAll(); });
+$('q').addEventListener('input', (ev) => { S.q = ev.target.value.trim(); render(true); });
+$('showMain').checked = S.showMain; $('showEnded').checked = S.showEnded;
+$('showMain').addEventListener('change', (ev) => { S.showMain = ev.target.checked; store.set('showMain', S.showMain); render(true); });
+$('showEnded').addEventListener('change', (ev) => { S.showEnded = ev.target.checked; store.set('showEnded', S.showEnded); render(true); });
+$('clear').addEventListener('click', async () => { if (confirm('Discard all data collected in the dashboard?')) await api('/api/clear'); });
+applySize();
+// ------------------------------------------------------------ Settings
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() { document.documentElement.dataset.theme = cfg.theme === 'system' ? (darkMq.matches ? 'dark' : 'light') : cfg.theme; }
+darkMq.addEventListener('change', applyTheme);
+function syncSettingsUi() {
+  for (const seg of $('setMenu').querySelectorAll('.seg[data-cfg]')) for (const b of seg.children) b.classList.toggle('sel', b.dataset.v === String(cfg[seg.dataset.cfg]));
+  for (const inp of $('setMenu').querySelectorAll('input[data-cfg]')) inp.checked = !!cfg[inp.dataset.cfg];
+  const np = 'Notification' in window ? Notification.permission : 'unsupported';
+  $('notifyHint').textContent = np === 'denied' ? 'Blocked by the browser – allow notifications for this page in the site settings.'
+    : np === 'unsupported' ? 'Not supported by this browser.' : 'Desktop notification when a session needs your input.';
+}
+function rerenderFeeds() { for (const c of tileCache.values()) c.sig = ''; render(true); }
+function setCfg(k, v) {
+  const prev = cfg[k]; cfg[k] = v; store.set('cfg', cfg); syncSettingsUi();
+  if (k === 'theme') applyTheme();
+  if (k === 'history' && v !== prev) connect();
+  if (k === 'outLines') { document.documentElement.style.setProperty('--pre-lines', v || 6); rerenderFeeds(); }
+  if (k === 'timestamps') rerenderFeeds();
+  if (k === 'autoscroll' && v) for (const c of tileCache.values()) { const f = c.el.querySelector('.feed'); f.scrollTop = f.scrollHeight; c.stick = true; c.el.classList.remove('unstuck'); }
+  if (k === 'titleBadge') checkWaiting();
+  if ((k === 'sound' && v) || k === 'soundVol') { audio(); setTimeout(chime, 60); } // preview; the click is the needed gesture
+}
+function toggleSettings(open) {
+  const m = $('setMenu'); const show = open ?? m.style.display === 'none';
+  m.style.display = show ? 'block' : 'none';
+  if (show) { if (S.menuOpen) toggleMenu(false); syncSettingsUi(); }
+}
+$('setBtn').addEventListener('click', (ev) => { ev.stopPropagation(); toggleSettings(); });
+$('setMenu').addEventListener('click', async (ev) => {
+  ev.stopPropagation();
+  const b = ev.target.closest('.seg[data-cfg] button');
+  if (b) { const k = b.parentElement.dataset.cfg; setCfg(k, typeof CFG_DEFAULTS[k] === 'number' ? Number(b.dataset.v) : b.dataset.v); }
+});
+$('setMenu').addEventListener('change', async (ev) => {
+  const k = ev.target.dataset.cfg; if (!k) return;
+  let v = ev.target.checked;
+  if (k === 'notify' && v && 'Notification' in window && Notification.permission !== 'granted') v = (await Notification.requestPermission()) === 'granted';
+  setCfg(k, v);
+});
+$('layoutReset').addEventListener('click', () => { for (const k of Object.keys(TL)) delete TL[k]; saveTL(); for (const c of tileCache.values()) setCollapsedUi(c); relayoutAll(); });
+$('soundTest').addEventListener('click', () => { audio(); setTimeout(chime, 60); });
+$('setReset').addEventListener('click', () => {
+  const prevHist = cfg.history;
+  Object.assign(cfg, CFG_DEFAULTS); store.set('cfg', cfg);
+  applyTheme(); document.documentElement.style.setProperty('--pre-lines', cfg.outLines); syncSettingsUi(); checkWaiting();
+  if (prevHist !== cfg.history) connect(); else rerenderFeeds();
+});
+document.addEventListener('click', (ev) => { if ($('setMenu').style.display !== 'none' && !$('setMenu').contains(ev.target)) toggleSettings(false); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') toggleSettings(false); });
+applyTheme(); document.documentElement.style.setProperty('--pre-lines', cfg.outLines || 6);
+
+setInterval(() => render(false, null), 1000);
+
+connect();
+</script>
+</body>
+</html>

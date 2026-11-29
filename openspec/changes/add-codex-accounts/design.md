@@ -4,7 +4,7 @@
 
 State after `add-multi-agent-support` and `add-codex-consumption-overview` (both archived):
 
-- Accounts live in `server.js` as a map `dir -> { dir, label, auth, limits, configured, statusLine, exists, lastUsed }`, discovered from `~/.claude` and `~/.claude-*`, registered in `accounts.json` and keyed by dir. `limits.json` stores the last Claude limits, keyed by dir. The active Claude account is the path in `~/.claude-agent-tiles/active`, read by the `claude()` shell function.
+- Accounts live in `server.js` as a map `dir -> { dir, label, auth, limits, configured, statusLine, exists, lastUsed }`, discovered from `~/.claude` and `~/.claude-*`, registered in `accounts.json` and keyed by dir. `limits.json` stores the last Claude limits, keyed by dir. The active Claude account is the path in `~/.tessera/active`, read by the `claude()` shell function.
 - `adapters/codex.js` reads one home (`codexHome()`: `CODEX_HOME` or `~/.codex`) and tails `<home>/sessions`. It reports limits with `ingest.limits('codex', lim, ts)`. `server.js` keeps them in `agentLimits.codex` (in memory only), and `renderCodexLimits()` shows them.
 - Codex OTLP records carry `conversation.id` (equal to the session file id), `user.email` and `user.account_id`, but no `CODEX_HOME` or `cwd`. Session files carry `rate_limits` with `plan_type`.
 - Sessions have an `agent` field and namespaced ids (`codex:<id>`).
@@ -45,7 +45,7 @@ Identity comes from data tessera already sees: `user.email` and `user.account_id
 *Trade-off:* a new account shows no email until its first session with telemetry. That is accepted in exchange for never touching token files.
 
 ### 6. Switching with a `codex()` shell function
-The existing managed RC block gets a second function, `codex()`, which reads `~/.claude-agent-tiles/active-codex` and sets `CODEX_HOME` for the call, unless `CODEX_HOME` is already set. Setup warns about an existing `alias codex=`. `/api/accounts/activate` with `agent: 'codex'` writes `active-codex`; `setup.js use --codex <name>` does the same from the CLI. Uninstall removes both.
+The existing managed RC block gets a second function, `codex()`, which reads `~/.tessera/active-codex` and sets `CODEX_HOME` for the call, unless `CODEX_HOME` is already set. Setup warns about an existing `alias codex=`. `/api/accounts/activate` with `agent: 'codex'` writes `active-codex`; `setup.js use --codex <name>` does the same from the CLI. Uninstall removes both.
 
 ### 7. Adding a Codex account
 *Add account* takes an agent. For Codex it creates `~/.codex-<slug>`, registers it, runs `setup.js configure --codex <dir>` (the managed `[otel]` block from `add-multi-agent-support`, now for a given home) and shows `CODEX_HOME="<dir>" codex login`.

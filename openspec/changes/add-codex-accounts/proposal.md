@@ -6,7 +6,7 @@ The account menu only knows Claude Code. Codex has the same need: people run sev
 
 ## What Changes
 
-- The account registry (`~/.claude-agent-tiles/accounts.json`) gets an `agent` field. Accounts are keyed by agent and dir. Existing entries become Claude accounts; nothing is lost.
+- The account registry (`~/.tessera/accounts.json`) gets an `agent` field. Accounts are keyed by agent and dir. Existing entries become Claude accounts; nothing is lost.
 - **Codex accounts:** every `~/.codex` and `~/.codex-*` dir is an account. The Codex adapter reads the session files of all of them and attributes each session to its account.
 - **Codex limits per account:** each limit reading is stored on the account it came from and is saved across restarts. The header shows the limits of the active Codex account.
 - **Account menu grouped by agent:** Claude Code as today, then Codex with identity, limits, login command, *Set up*, *Rename* and *Activate*. *Add account* asks for the agent.
@@ -25,7 +25,7 @@ The account menu only knows Claude Code. Codex has the same need: people run sev
 ## Impact
 
 - **Code:** `server.js` (registry, account summary, `/api/accounts/*`, `ingest.limits` with an account), `adapters/codex.js` (several homes), `setup.js` (`codex()` shell function, `use --codex`, `status`, `configure --codex <dir>`), `public/index.html` (account menu, header), `test/simulate.js`, `test/demo-server.js`, `README.md`.
-- **Files:** `accounts.json` and `limits.json` get new keys (migrated on read); a new `~/.claude-agent-tiles/active-codex`.
+- **Files:** `accounts.json` and `limits.json` get new keys (migrated on read); a new `~/.tessera/active-codex`.
 - **Secrets:** Codex and opencode keep tokens in `auth.json`. tessera does not read these files for identity (see design).
 - **Dependencies:** none.
 - **Out of scope:** automatic switching by remaining quota, account switching for opencode or pi, limits for opencode providers, and the Codex desktop app and IDE extensions (they keep using `~/.codex`).

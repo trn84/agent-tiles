@@ -59,11 +59,23 @@ node setup.js uninstall    # remove everything (only its own settings entries)
 node setup.js install --no-autostart   # no background service; run `node server.js` yourself
 node setup.js install --no-statusline  # leave the status line alone (no limits in the dashboard)
 node setup.js install --no-shell       # no shell function (no account switching)
+node setup.js install --codex          # also connect Codex (likewise --opencode, --pi; --all-agents for all three)
+node setup.js uninstall --codex        # disconnect only Codex; the dashboard and Claude Code stay set up
 ```
 
-If a config dir already contains telemetry settings (for example because your company collects them centrally), that dir is skipped. Use `--force` to overwrite them, though you usually don't want that.
+Other agents are opt-in: a plain `install` changes Claude Code's config dirs only and doesn't touch any Codex, opencode or pi file. With an agent option, install configures Claude Code as before plus the selected agents, and prints whether you need to restart them:
 
-Try it without real sessions: run `node server.js`, then `npm run demo`. The demo replays three made-up projects: a 13-agent workflow, a main agent with three subagents, and a training run in the background.
+| Option | install changes | uninstall removes |
+|---|---|---|
+| `--codex` | appends a block marked `# >>> tessera (agent-tiles): Codex telemetry >>>` with an `[otel]` table to `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) | only that block; the rest of the file stays byte for byte |
+| `--opencode` | sets `env.OTEL_EXPORTER_OTLP_ENDPOINT` in opencode's service config `~/.config/opencode/service.json` (or `$XDG_CONFIG_HOME/opencode`, `$OPENCODE_CONFIG_DIR`); other keys, such as the service password, are kept, and `opencode.json`/`opencode.jsonc` are not touched | the original file (restored from the backup if you haven't changed it since, otherwise only that key is reset to its previous value) |
+| `--pi` | nothing; it is recorded as enabled in `~/.claude-agent-tiles/installed.json` | that record |
+
+Every changed file is backed up first as `<file>.bak-agent-tiles-<time>`; backups are kept after uninstall. What was added is recorded per agent in `~/.claude-agent-tiles/installed.json`. `uninstall` without an agent option removes everything, for every agent. An agent that is not installed is reported as not found and skipped. If a file can't be read or parsed (for Codex, setup asks the installed `codex` to load it, via `codex features list` on a temporary copy), it is left unchanged and the other agents are still configured. `node setup.js status` lists every agent as not found, installed but not configured, or configured, and, when the dashboard is running, when it last saw a session of that agent.
+
+If a config dir already contains telemetry settings (for example because your company collects them centrally), that dir is skipped. Use `--force` to overwrite them, though you usually don't want that. The same applies to other agents: an existing `[otel]` table in Codex's `config.toml`, or an existing `OTEL_EXPORTER_OTLP_ENDPOINT` in opencode's service config, is left alone with a warning. With `--force`, setup comments out the existing `[otel]` tables (lines prefixed with `# [tessera-disabled] `, restored on uninstall) or replaces the opencode value (restored on uninstall). Codex `otel` keys outside an `[otel]` table are never changed, even with `--force`; remove them by hand.
+
+Try it without real sessions: run `npm run demo:server`, then `npm run demo`. The demo replays three made-up projects: a 13-agent Claude workflow, one with Claude Code, Codex, opencode and pi side by side, and a Claude training run in the background. `demo:server` points the Codex and pi session folders into the demo dir, so your real sessions are neither shown nor touched. (Plain `node server.js` works too, but then the demo's Codex and pi sessions don't appear.) If your installed dashboard already uses port 4318, set another port for both commands, e.g. `PORT=4400 npm run demo:server` and `PORT=4400 npm run demo`.
 
 ## Multiple accounts
 
@@ -131,10 +143,59 @@ OTEL_LOG_TOOL_DETAILS=1                   OTEL_LOG_TOOL_CONTENT=1        OTEL_LO
 
 Optionally, you can pin a session to a project with a custom resource attribute, for example via direnv: `export OTEL_RESOURCE_ATTRIBUTES=project.dir=$PWD`.
 
+## Other agents (Codex, opencode, pi)
+
+Besides Claude Code, tessera can show sessions of other coding agents in the same mosaic. Each agent is connected only when you ask for it; a plain `node setup.js install` keeps configuring Claude Code only.
+
+### Codex
+
+tessera reads Codex from two sources: the OpenTelemetry log export of Codex (live tool calls, prompts, responses, tokens) and the session files Codex writes anyway (project, model, branch, and the feed when no telemetry arrives). Checked with codex-cli 0.172.
+
+- **Connect:** `node setup.js install --codex` adds a managed block to `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`). It backs up the file first and skips with a warning if the file already has an `[otel]` table, unless you pass `--force`. `node setup.js uninstall` removes only that block. The block:
+
+  ```toml
+  [otel]
+  exporter = { otlp-http = { endpoint = "http://127.0.0.1:4318/v1/logs", protocol = "json" } }
+  log_user_prompt = true
+  log_agent_responses = true
+  ```
+
+  Restart running Codex sessions afterwards. To try it for a single run without touching the config, pass the same settings as overrides: `codex exec -c 'otel.exporter={otlp-http={endpoint="http://127.0.0.1:4318/v1/logs",protocol="json"}}' -c otel.log_user_prompt=true -c otel.log_agent_responses=true "your prompt"` (the same `-c` options work for `codex`).
+- **Without telemetry:** sessions still appear, from the session files in `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (or `$CODEX_HOME/sessions`; set the variable for the dashboard's server too). Only files changed in the last 12 hours are read, new files are found within about 5 seconds.
+- **What is shown:** your prompts, the assistant's messages (in-between messages only from the session files, telemetry has final answers only), shell commands with output and duration, file changes as diffs, MCP tool calls, web searches, failed commands (non-zero exit code), API errors, aborted turns, the model, branch and tokens. The project is the git root of the session's `cwd`. When a session is reported by both sources, entries are matched by their ids and shown once, and tokens are counted from one source only.
+- **Redacted prompts:** with `log_user_prompt = false` (the Codex default), Codex sends `[REDACTED]` instead of the prompt. The tile is still shown without the prompt, and the session header says that prompt logging is off. Prompts still come from the local session files if tessera can read them.
+- **Limitations:** Codex reports no cost, so cost shows as "–". There is no live working or waiting state, only when data last arrived. Codex's trace export only contains internal spans, so setup doesn't enable it and tessera ignores it. Subagents spawned by Codex are not grouped under their parent session. Reasoning is not shown (it is stored encrypted). The binary OTLP protocol (`protocol = "binary"`) is not supported. Telemetry contains your account email; tessera doesn't use it for Codex.
+
+### opencode
+
+opencode (2.x, checked with 2.4.2) sends OpenTelemetry spans once an OTLP endpoint is set in the environment of its server process. tessera reads those spans.
+
+- **Connect:** `node setup.js install --opencode`. This sets the environment variable for opencode's background service and is the same as running
+  ```bash
+  opencode service set env OTEL_EXPORTER_OTLP_ENDPOINT http://127.0.0.1:4318   # stored in ~/.config/opencode/service.json
+  opencode service restart                                                     # the service only reads its env on start
+  ```
+  Check it with `opencode service get env`. For a one-off run with a private server, set the variable on the command line instead: `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 opencode run --standalone "…"`. opencode sends OTLP/HTTP JSON by default, so no protocol setting is needed. The `experimental.openTelemetry` option from older opencode versions is ignored by 2.x.
+- **What is shown:** one session per opencode session with its tool calls (tool name, duration, success or the error message, and the command for shell calls), a note per finished model response, the model, tokens and the cost opencode computes (`$0` for free models). The project is the git root of the directory opencode runs in.
+- **When telemetry is off:** if opencode's database (`~/.local/share/opencode/opencode.db`) changed in the last 10 minutes and no spans arrive, an "opencode (telemetry off)" entry tells you how to enable it. tessera only looks at the file's modification time and never reads it.
+- **Limitations:** opencode doesn't export prompt text, response text, tool input or tool output, so tiles show tool names and outcomes only, without arguments or results. Subagent sessions show up as separate sessions, because their spans carry no link to the parent session. The project is known only when the opencode process works in one directory, or when the directory shows up in the same trace. With the background service serving several directories at once, sessions can land under "Unassigned". There is no live working or waiting state, only the time of the last span. Spans arrive in batches, so expect a delay of a few seconds. opencode's telemetry is new and undocumented and may change between versions. tessera doesn't read opencode's SQLite database: that would need `node:sqlite` (Node ≥ 22.5).
+
+### pi
+
+pi has no telemetry export, so tessera reads the session files pi writes anyway. No pi configuration is changed or needed. Start the dashboard and use pi as usual.
+
+- **Source:** `~/.pi/agent/sessions/--<cwd>--/<timestamp>_<uuid>.jsonl`. If you set `PI_CODING_AGENT_DIR`, tessera reads `$PI_CODING_AGENT_DIR/sessions`. If you set `PI_CODING_AGENT_SESSION_DIR`, it reads that directory. The variable has to be set for the dashboard's server too.
+- **What is shown:** your prompts, the assistant's text, tool calls (bash, read, edit, write and extension tools) with their arguments, output and duration, diffs from `edit`, failed tools, model errors, `!` commands run in the pi prompt, compactions, the session name (`/name`), the model, and tokens. The project is the git root of the session's `cwd`.
+- **Timing:** tessera reads appended lines about once a second and picks up new session files within about 2 seconds. Only files changed in the last 12 hours are read.
+- **Limitations:** tessera shows no live working or waiting state for pi sessions, only when entries were last written. pi writes an assistant message only after the model finishes, so a running reply shows up when it is complete. Cost is shown only when pi recorded a non-zero cost; otherwise it stays "–". Thinking blocks are not shown. Branches created with `/tree` show up in the order they were written, not as a tree. A `sessionDir` set in pi's `settings.json` or passed as `--session-dir` is not followed. Entry types tessera doesn't know are skipped and counted in the adapter stats.
+
 ## Privacy and security
 
 - With these settings, the prompts, file contents, commands and output of **all** sessions go to the dashboard, possibly including secrets. The server listens on `127.0.0.1` only and keeps data in memory. Sessions are forgotten after 12 quiet hours. If the dashboard isn't running, Claude Code simply drops the data.
-- Never point these variables at a remote backend.
+- **Codex** (`--codex`): your prompts (`log_user_prompt = true`), Codex's responses (`log_agent_responses = true`) and the start of every tool result (shell output, file contents; Codex truncates it to 2 KB by default) go to the dashboard. The export also contains your account email. If the dashboard isn't running, Codex drops the data.
+- **opencode** (`--opencode`): tool names, durations, error messages, shell commands, models, tokens and cost go to the dashboard. opencode currently exports no prompt, response or tool output text. Every opencode session served by the background service is included.
+- **pi** (`--pi` or not): tessera reads pi's local session files, which contain your prompts, responses and full tool output, as soon as the dashboard runs. Nothing is sent anywhere; the data stays in the dashboard's memory like everything else.
+- Never point these variables or settings at a remote backend.
 - Mutating API calls (switching accounts, adding accounts, clearing data) require a custom header and a localhost origin, so other websites open in your browser can't trigger them.
 
 ## Limitations
@@ -148,7 +209,9 @@ Optionally, you can pin a session to a project with a custom resource attribute,
 
 ```bash
 node server.js            # dashboard on :4318 (PORT=4400 for another port)
+npm run demo:server       # dashboard for the demo (Codex/pi session folders inside the demo dir)
 npm run demo              # replay demo data (add --fast to speed it up)
+npm test                  # Claude regression baseline + unit, adapter and setup tests
 ```
 
 | File | Purpose |
@@ -157,7 +220,10 @@ npm run demo              # replay demo data (add --fast to speed it up)
 | `public/index.html` | the whole UI (no build step) |
 | `setup.js` | install / uninstall / status / use / configure |
 | `statusline.js` | status line forwarder (limits per account, your own status line keeps working) |
-| `test/simulate.js` | demo data generator |
+| `adapters/*.js` | source adapters for Codex, opencode and pi (Claude Code is handled in `server.js`) |
+| `lib/tail.js` | tailer for append-only session files |
+| `test/simulate.js`, `test/demo-server.js` | demo data generator and demo server |
+| `test/regression.js`, `test/*.test.js` | Claude regression baseline and tests |
 
 Server environment variables: `PORT`, `HOST`, `CLAUDE_BIN` (path to `claude`), `POLL_SESSIONS=0` (no `claude agents` / `auth status` polling).
 

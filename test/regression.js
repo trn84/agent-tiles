@@ -10,7 +10,10 @@ const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const BASELINE = path.join(__dirname, 'baseline', 'claude-state.json');
 const UPDATE = process.argv.includes('--update');
-const PORT = 4300 + Math.floor(Math.random() * 90);
+const net = require('net');
+// A port the OS reports as free (a fixed range could hit a real dashboard, e.g. on 4318, and post the fixture into it)
+const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+let PORT;
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'tessera-reg-'));
 const T0 = Date.UTC(2026, 0, 1, 9, 0, 0);
 
@@ -72,11 +75,14 @@ async function main() {
   const repo = path.join(HOME, 'repo');
   fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
   fs.writeFileSync(path.join(repo, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  PORT = await freePort();
   const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], { env: { ...process.env, HOME, PORT: String(PORT), POLL_SESSIONS: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let err = ''; srv.stderr.on('data', (d) => { err += d; });
+  let err = '', out = ''; srv.stderr.on('data', (d) => { err += d; }); srv.stdout.on('data', (d) => { out += d; });
   const url = (p) => `http://127.0.0.1:${PORT}${p}`;
   try {
-    for (let i = 0; i < 40; i++) { try { if ((await fetch(url('/health'))).ok) break; } catch { /* not yet */ } await new Promise((r) => setTimeout(r, 100)); }
+    // wait for this server's own "running" line, so nothing is ever posted to another server on the same port
+    for (let i = 0; i < 100 && srv.exitCode == null && !out.includes('tessera running'); i++) await new Promise((r) => setTimeout(r, 50));
+    if (!out.includes('tessera running')) throw new Error('server did not start: ' + err + out);
     const f = fixture(repo);
     const post = (p, b) => fetch(url(p), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
     await post('/v1/logs', f.logs); await post('/v1/traces', f.traces); await post('/api/statusline', f.statusline);

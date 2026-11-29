@@ -10,7 +10,7 @@
 
 A local live dashboard for coding agents: [Claude Code](https://code.claude.com), Codex, opencode and pi. It shows every running session, every subagent and every agent of a Claude Code workflow (`ultracode`) as a tile, grouped by project, along with the usage limits of Claude Code and Codex and your Claude Code accounts. Claude Code is set up by default; the other agents are opt-in (see [Other agents](#other-agents-codex-opencode-pi)).
 
-*Tessera* is Latin for a single stone of a mosaic. The project used to be called *agent-tiles*; the repository still has that name. Installs from before the rename are moved to the new names by `node setup.js install` (see [Upgrading from agent-tiles](#upgrading-from-agent-tiles)).
+*Tessera* is Latin for a single stone of a mosaic. The project used to be called *agent-tiles*; the repository still has that name.
 
 ![tessera dashboard: three projects side by side, subagents at work and finishing with their results](docs/dashboard.gif)
 
@@ -79,17 +79,6 @@ Every changed file is backed up first as `<file>.bak-tessera-<time>` (`.bak-agen
 If a config dir already contains telemetry settings (for example because your company collects them centrally), that dir is skipped. Use `--force` to overwrite them, though you usually don't want that. The same applies to other agents: an existing `[otel]` table in Codex's `config.toml`, or an existing `OTEL_EXPORTER_OTLP_ENDPOINT` in opencode's service config, is left alone with a warning. With `--force`, setup comments out the existing `[otel]` tables (lines prefixed with `# [tessera-disabled] `, restored on uninstall) or replaces the opencode value (restored on uninstall). Codex `otel` keys outside an `[otel]` table are never changed, even with `--force`; remove them by hand.
 
 Try it without real sessions: run `npm run demo:server`, then `npm run demo`. The demo replays three made-up projects: a 13-agent Claude workflow, one with Claude Code, Codex, opencode and pi side by side, and a Claude training run in the background. `demo:server` points the Codex and pi session folders into the demo dir, so your real sessions are neither shown nor touched. (Plain `node server.js` works too, but then the demo's Codex and pi sessions don't appear.) If your installed dashboard already uses port 4318, set another port for both commands, e.g. `PORT=4400 npm run demo:server` and `PORT=4400 npm run demo`.
-
-## Upgrading from agent-tiles
-
-Before the rename, tessera kept its files in `~/.claude-agent-tiles` and ran as the service `claude-agent-tiles` (`dev.claude-agent-tiles` on macOS). Running `node setup.js install` once from an updated checkout moves everything to the new names:
-
-- the data dir moves to `~/.tessera`, with accounts, the active account and saved limits;
-- the old autostart entry is replaced by `tessera.service` (systemd), `dev.tessera` (launchd) or `tessera.vbs` (Windows Startup folder);
-- status lines, the `claude` shell function and the Codex block point to the new path;
-- `~/.claude-agent-tiles` becomes a link to `~/.tessera`, so running Claude sessions and open terminals keep working until you restart them. `uninstall` removes the link.
-
-Running install again changes nothing more. If both `~/.claude-agent-tiles` (a real dir, not the link) and `~/.tessera` exist, setup moves nothing, warns, and uses `~/.tessera`. Until you run install, the dashboard and the status line keep reading the old dir.
 
 ## Multiple accounts
 

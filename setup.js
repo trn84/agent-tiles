@@ -477,11 +477,8 @@ const oldUnitPath = path.join(HOME, '.config', 'systemd', 'user', OLD_UNIT);
 const oldWinStartup = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'claude-agent-tiles.vbs');
 const xml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-function installAutostart() {
-  const node = process.execPath; const server = path.join(APP, 'server.js');
-  if (process.platform === 'darwin') {
-    fs.mkdirSync(path.dirname(plistPath), { recursive: true });
-    fs.writeFileSync(plistPath, `<?xml version="1.0" encoding="UTF-8"?>
+// Autostart file contents (pure, so tests can check them without touching launchctl or systemctl)
+const plistText = (node, server) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>${LABEL}</string>
@@ -492,16 +489,8 @@ function installAutostart() {
   <key>StandardOutPath</key><string>${xml(LOG)}</string>
   <key>StandardErrorPath</key><string>${xml(LOG)}</string>
 </dict></plist>
-`);
-    const uid = process.getuid();
-    sh('launchctl', ['bootout', `gui/${uid}/${LABEL}`]);
-    if (sh('launchctl', ['bootstrap', `gui/${uid}`, plistPath]) === null) sh('launchctl', ['load', '-w', plistPath]);
-    say(`  Autostart: launchd (${plistPath})`);
-    return true;
-  }
-  if (process.platform === 'linux' && sh('systemctl', ['--user', '--version']) !== null) {
-    fs.mkdirSync(path.dirname(unitPath), { recursive: true });
-    fs.writeFileSync(unitPath, `[Unit]
+`;
+const unitText = (node, server) => `[Unit]
 Description=tessera dashboard for coding agents
 
 [Service]
@@ -514,7 +503,23 @@ StandardError=append:${LOG}
 
 [Install]
 WantedBy=default.target
-`);
+`;
+const vbsText = (node, server) => `CreateObject("WScript.Shell").Run """${node}"" ""${server}""", 0, False\r\n`;
+
+function installAutostart() {
+  const node = process.execPath; const server = path.join(APP, 'server.js');
+  if (process.platform === 'darwin') {
+    fs.mkdirSync(path.dirname(plistPath), { recursive: true });
+    fs.writeFileSync(plistPath, plistText(node, server));
+    const uid = process.getuid();
+    sh('launchctl', ['bootout', `gui/${uid}/${LABEL}`]);
+    if (sh('launchctl', ['bootstrap', `gui/${uid}`, plistPath]) === null) sh('launchctl', ['load', '-w', plistPath]);
+    say(`  Autostart: launchd (${plistPath})`);
+    return true;
+  }
+  if (process.platform === 'linux' && sh('systemctl', ['--user', '--version']) !== null) {
+    fs.mkdirSync(path.dirname(unitPath), { recursive: true });
+    fs.writeFileSync(unitPath, unitText(node, server));
     sh('systemctl', ['--user', 'daemon-reload']);
     if (sh('systemctl', ['--user', 'enable', '--now', UNIT]) !== null) {
       sh('systemctl', ['--user', 'restart', UNIT]);
@@ -527,7 +532,7 @@ WantedBy=default.target
   }
   if (process.platform === 'linux') say(`  No systemd found – no autostart. After a reboot start it yourself: node ${server}`);
   if (process.platform === 'win32' && process.env.APPDATA) {
-    fs.writeFileSync(winStartup, `CreateObject("WScript.Shell").Run """${node}"" ""${server}""", 0, False\r\n`);
+    fs.writeFileSync(winStartup, vbsText(node, server));
     say(`  Autostart: Startup folder (${winStartup})`);
   }
   return false;
@@ -746,6 +751,11 @@ function configure() {
 }
 
 const cmds = { install, uninstall, status, use, configure };
+// "print-autostart" (used by the tests): the autostart files install would write, as JSON, without writing them
+cmds['print-autostart'] = () => {
+  const node = process.execPath, server = path.join(APP, 'server.js');
+  say(JSON.stringify({ label: LABEL, unit: UNIT, plistPath, unitPath, winStartup, plist: plistText(node, server), unitFile: unitText(node, server), vbs: vbsText(node, server) }));
+};
 Promise.resolve()
   .then(cmds[cmd] || (() => say('Usage: node setup.js install | uninstall | status | use <account> | configure <dir>\n        [--no-autostart] [--no-statusline] [--no-shell] [--force]\n        [--codex] [--opencode] [--pi] [--all-agents]   (install and uninstall; other agents are opt-in)')))
   .catch((e) => die(e.stack || e.message));

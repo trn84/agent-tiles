@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tessera · Claude Code</title>
+<title>tessera · coding agents</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 128 128%22%3E%3Crect x=%224%22 y=%224%22 width=%22120%22 height=%22120%22 rx=%2228%22 fill=%22%2315181d%22/%3E%3Crect x=%2218%22 y=%2218%22 width=%2243%22 height=%2243%22 rx=%228%22 fill=%22%23d98a5f%22/%3E%3Crect x=%2267%22 y=%2218%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%235fcf8f%22/%3E%3Crect x=%2267%22 y=%2242.5%22 width=%2218.5%22 height=%2218.5%22 rx=%226%22 fill=%22%233a414d%22/%3E%3Crect x=%2291.5%22 y=%2242.5%22 width=%2218.5%22 height=%2243%22 rx=%226%22 fill=%22%239cc3ff%22/%3E%3Crect x=%2218%22 y=%2267%22 width=%2218.5%22 height=%2243%22 rx=%226%22 fill=%22%233a414d%22/%3E%3Crect x=%2242.5%22 y=%2267%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%23c8a6ff%22/%3E%3Crect x=%2242.5%22 y=%2291.5%22 width=%2218.5%22 height=%2218.5%22 rx=%226%22 fill=%22%235fcf8f%22/%3E%3Crect x=%2267%22 y=%2291.5%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%233a414d%22/%3E%3C/svg%3E">
 <style>
   :root {
@@ -16,6 +16,7 @@
     --hdr: rgba(14,16,19,.94); --code-bg: #0f1215; --hover: rgba(255,255,255,.03); --sess-bg: rgba(255,255,255,.012);
     --shadow: rgba(0,0,0,.5); --tile-act: #2d4a3a; --tile-err: #4a2d2d; --diff: #3b5b8a;
     --pipe: #343b47; --pipe-in: #1b1f25;
+    --ag-claude: #d98a5f; --ag-codex: #8fb4ff; --ag-opencode: #5fcfc0; --ag-pi: #e0a3d8;
     color-scheme: dark;
   }
   :root[data-theme="light"] {
@@ -25,6 +26,7 @@
     --hdr: rgba(245,246,248,.92); --code-bg: #f2f4f7; --hover: rgba(0,0,0,.035); --sess-bg: rgba(0,0,0,.012);
     --shadow: rgba(20,30,45,.18); --tile-act: #9fd3b6; --tile-err: #efb9b9; --diff: #8fb0e0;
     --pipe: #b8c1ce; --pipe-in: #eef1f5;
+    --ag-claude: #c2653a; --ag-codex: #2f62c4; --ag-opencode: #138a7c; --ag-pi: #a2479a;
     color-scheme: light;
   }
   * { box-sizing: border-box; }
@@ -71,6 +73,11 @@
   .tabrow .tabs { flex: 1; min-width: 0; }
   .tabrow .controls { flex: none; padding: 0 16px 7px 12px; flex-wrap: nowrap; }
   .tabrow input[type=search] { width: 150px; }
+  @media (max-width: 900px) { /* narrow windows: tabs on one line, controls wrap below them */
+    .tabrow { flex-wrap: wrap; }
+    .tabrow .tabs { flex-basis: 100%; }
+    .tabrow .controls { flex-wrap: wrap; padding-top: 6px; }
+  }
   .bar .kpis { margin-left: 8px; font-size: 12px; }
   .top-right { position: relative; }
   .acct { cursor: pointer; max-width: 380px; }
@@ -117,6 +124,16 @@
   .tab .nm { font-weight: 600; }
   .tab .br { color: var(--fg-3); font: 11px var(--mono); }
   .tab .n { font-size: 11px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+  /* Agent kind badge (letter mark) and filter */
+  .ab { flex: none; display: inline-grid; place-items: center; min-width: 17px; height: 16px; padding: 0 3px; border-radius: 4px; font: 700 9.5px/1 var(--mono); letter-spacing: -.3px;
+        color: var(--agc); background: color-mix(in srgb, var(--agc) 16%, transparent); border: 1px solid color-mix(in srgb, var(--agc) 45%, transparent); cursor: default; }
+  .ab.claude { --agc: var(--ag-claude); } .ab.codex { --agc: var(--ag-codex); } .ab.opencode { --agc: var(--ag-opencode); } .ab.pi { --agc: var(--ag-pi); }
+  .abw { display: contents; }
+  .agf { display: inline-flex; gap: 3px; }
+  .agf button { border: 0; background: transparent; padding: 2px; border-radius: 5px; cursor: pointer; display: inline-flex; }
+  .agf button:hover { background: var(--hover); }
+  .agf button.off .ab { opacity: .35; filter: grayscale(1); text-decoration: line-through; }
+  .agf button .ab { cursor: pointer; }
   .sd { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-3); flex: none; }
   .sd.busy { background: var(--ok); } .sd.wait { background: var(--warn); box-shadow: 0 0 0 3px rgba(229,185,92,.2); } .sd.ended { background: transparent; border: 1px solid var(--fg-3); }
 
@@ -313,6 +330,7 @@
   </div>
   <div class="tabrow"><div class="tabs" id="tabs"></div>
     <div class="controls">
+      <div class="agf" id="agentsF" role="group" aria-label="Show or hide sessions per agent"></div>
       <input type="search" id="q" placeholder="Search …">
       <div class="seg" id="filter">
         <button data-v="all" class="sel">All</button><button data-v="active">Active</button><button data-v="idle">Idle</button><button data-v="err" title="With errors">Errors</button>
@@ -356,12 +374,13 @@ const cfg = { ...CFG_DEFAULTS, ...store.get('cfg', {}) };
 const S = { sessions: new Map(), runs: new Map(), agents: new Map(), stats: {}, skew: 0, accounts: [], menuOpen: false, menuMsg: '', loginFor: null,
             proj: store.get('proj', null), filter: 'all', q: '', showMain: store.get('showMain', true), showEnded: store.get('showEnded', false),
             closed: new Set(store.get('closed', [])), open: new Set(), size: store.get('size', ''), drag: null,
-            dismissed: new Set(store.get('dismissed', [])) };
+            dismissed: new Set(store.get('dismissed', [])),
+            hiddenKinds: new Set(store.get('hideAgents', [])) };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const nowSrv = () => Date.now() + S.skew;
 
-function fmtCost(c) { return c >= 1 ? '$' + c.toFixed(2) : c > 0 ? '$' + c.toFixed(3) : '$0'; }
+function fmtCost(c) { if (c == null) return '–'; return c >= 1 ? '$' + c.toFixed(2) : c > 0 ? '$' + c.toFixed(3) : '$0'; }
 function fmtTok(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0); }
 function fmtDur(ms) { ms = Math.max(0, ms); const s = Math.floor(ms / 1000); if (s < 60) return s + 's'; const m = Math.floor(s / 60); if (m < 60) return m + 'm ' + (s % 60) + 's'; return Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; }
 function fmtMs(ms) { if (ms == null) return ''; return ms < 1000 ? ms + 'ms' : (ms / 1000).toFixed(1) + 's'; }
@@ -369,6 +388,17 @@ function clock(ts) { return new Date(ts).toLocaleTimeString(undefined, { hour: '
 // Active = recent events, or something is demonstrably in progress (running tool, sleep, subagents, model thinking)
 const BUSY = new Set(['tool', 'sleep', 'sub', 'think', 'bg']);
 const isActive = (a) => nowSrv() - a.lastSeen < ACTIVE_MS || BUSY.has(agentActivity(a)?.k);
+// Sum of known costs; null (shown as "–") when no item has a known cost
+const sumCost = (items) => items.reduce((x, it) => (it.cost == null ? x : (x || 0) + it.cost), null);
+
+// ------------------------------------------------------------ Agent kinds
+const AGENT_KINDS = { claude: { name: 'Claude Code', mark: 'C' }, codex: { name: 'Codex', mark: 'Cx' }, opencode: { name: 'opencode', mark: 'oc' }, pi: { name: 'pi', mark: 'π' } };
+const kindOf = (s) => (s?.agent && AGENT_KINDS[s.agent] ? s.agent : 'claude');
+const agentName = (k) => AGENT_KINDS[k]?.name || k;
+const agentKindOfAgent = (a) => kindOf(S.sessions.get(a.sessionId));
+const badgeHtml = (k) => `<span class="ab ${esc(k)}" role="img" aria-label="${esc(agentName(k))}" title="${esc(agentName(k))}">${esc(AGENT_KINDS[k]?.mark || '?')}</span>`;
+const sessShown = (s) => !S.hiddenKinds.has(kindOf(s));
+const shortId = (id, n) => String(id || '').replace(/^(codex|opencode|pi):/, '').slice(0, n); // ids without the agent namespace
 
 // ------------------------------------------------------------ Sessions & projects
 const WAIT = { 'permission prompt': 'permission', 'input needed': 'input', 'sandbox request': 'sandbox approval', 'worker request': 'worker request', 'dialog open': 'dialog open' };
@@ -379,6 +409,10 @@ function sessStatus(s) {
     if (s.live.status === 'busy' || s.live.state === 'working') return { cls: 'busy', label: 'working' };
     return { cls: 'idle', label: 'ready' };
   }
+  if (kindOf(s) !== 'claude') { // no live-state source: derived from recent activity only, never "waiting"
+    if (quiet < 60000) return { cls: 'busy', label: 'working' };
+    return quiet < 30 * 60000 ? { cls: 'idle', label: 'idle' } : { cls: 'ended', label: 'ended' };
+  }
   if (quiet < 60000) return { cls: 'busy', label: 'active' };
   // Only if polling demonstrably lists interactive sessions too, "not listed" counts as ended
   if (S.stats.poll === 'on' && S.stats.pollInteractive) return { cls: 'ended', label: 'ended' };
@@ -388,6 +422,7 @@ const projKey = (s) => s.projectKey || 'unknown';
 function projects() {
   const m = new Map();
   for (const s of S.sessions.values()) {
+    if (!sessShown(s)) continue; // hidden agent kinds: no sessions, tiles or tabs
     const k = projKey(s);
     if (!m.has(k)) m.set(k, { key: k, name: s.projectName || 'Unassigned', sessions: [], last: 0 });
     const p = m.get(k); p.sessions.push(s); p.last = Math.max(p.last, s.lastSeen);
@@ -404,7 +439,7 @@ function runLabel(r) {
 function agentTitle(a) {
   if (a.isMain) return 'Main agent';
   if (a.prompt) return a.prompt.split('\n').find((l) => l.trim()) || a.prompt;
-  return 'Agent ' + (a.agentId || '').slice(0, 10);
+  return 'Agent ' + shortId(a.agentId, 10);
 }
 
 // ------------------------------------------------------------ Connection
@@ -551,7 +586,7 @@ function render(full, changed) {
   const projs = projects();
   // The chosen tab stays remembered even while its project has no session yet (e.g. right after a restart): show All meanwhile
   S.view = S.proj === '*' || projs.some((p) => p.key === S.proj) ? S.proj : '*';
-  renderTabs(projs); renderKpis(projs); renderLimits(); renderAccount(); checkWaiting();
+  renderAgentFilter(); renderTabs(projs); renderKpis(projs); renderLimits(); renderAccount(); checkWaiting();
   const main = $('main');
   if (!S.sessions.size) { main.innerHTML = emptyHtml(); tileCache.clear(); return; }
   if (main.querySelector(':scope > .empty')) main.innerHTML = '';
@@ -576,7 +611,7 @@ function render(full, changed) {
     for (const s of sess) {
       keepS.add(s.id);
       const sel = keyed(ss, '.sess', s.id, () => { const e = document.createElement('section'); e.className = 'sess';
-        e.innerHTML = '<div class="sh"><span class="car"></span><span class="pn"></span><span class="pill"></span><span class="sid"></span><span class="info"></span><button class="btn sm ghost clrdone" title="Remove all finished subagent tiles of this session"></button><button class="btn sm ghost undis" title="Show the removed subagent tiles of this session again"></button><button class="btn sm ghost tcl" title="Collapse / expand all tiles of this session">⊟</button></div><div class="sb"><div class="hint"></div><div class="gs"></div></div>';
+        e.innerHTML = '<div class="sh"><span class="car"></span><span class="abw"></span><span class="pn"></span><span class="pill"></span><span class="sid"></span><span class="info"></span><button class="btn sm ghost clrdone" title="Remove all finished subagent tiles of this session"></button><button class="btn sm ghost undis" title="Show the removed subagent tiles of this session again"></button><button class="btn sm ghost tcl" title="Collapse / expand all tiles of this session">⊟</button></div><div class="sb"><div class="hint"></div><div class="gs"></div></div>';
         e.querySelector('.tcl').addEventListener('click', (ev) => { ev.stopPropagation(); collapseAll(e); });
         e.querySelector('.undis').addEventListener('click', (ev) => { ev.stopPropagation(); dismiss(sessionAgents(e.dataset.k).map((a) => a.key), false); });
         e.querySelector('.clrdone').addEventListener('click', (ev) => { ev.stopPropagation(); dismiss(sessionAgents(e.dataset.k).filter(agentDone).map((a) => a.key), true); });
@@ -588,7 +623,7 @@ function render(full, changed) {
   }
   removeStale(main, '.proj', keepP);
   for (const [k, c] of tileCache) if (!keepTiles.has(k)) { c.el.remove(); tileCache.delete(k); }
-  if (!keepP.size) main.insertAdjacentHTML('beforeend', '<div class="empty">No running sessions in this view. Turn on “Ended” to see older ones.</div>');
+  if (!keepP.size) main.insertAdjacentHTML('beforeend', '<div class="empty">No running sessions in this view. Turn on “Ended” to see older ones' + (S.hiddenKinds.size ? ', or show more agents in the agent filter' : '') + '.</div>');
 }
 
 function isClosed(s) { const st = sessStatus(s).cls; return S.closed.has(s.id) || (st === 'ended' && !S.open.has(s.id)); }
@@ -602,7 +637,8 @@ function renderSession(el, s, full, changed, keepTiles) {
   const st = sessStatus(s); const closed = isClosed(s);
   el.classList.toggle('ended', st.cls === 'ended'); el.classList.toggle('closed', closed);
   const ags = sessionAgents(s.id);
-  const act = ags.filter(isActive).length; const cost = ags.reduce((x, a) => x + a.cost, 0);
+  const act = ags.filter(isActive).length; const cost = sumCost(ags); const kind = kindOf(s);
+  const abw = el.querySelector('.abw'); const abh = badgeHtml(kind); if (abw.innerHTML !== abh) abw.innerHTML = abh;
   // Quiet session whose agents are demonstrably busy (long tool, sleep, thinking) counts as working
   const pst = st.cls === 'idle' && ags.some((a) => BUSY.has(agentActivity(a)?.k)) ? { cls: 'busy', label: 'working' } : st;
   const pill = el.querySelector('.pill'); pill.className = 'pill ' + pst.cls; pill.textContent = pst.label;
@@ -610,18 +646,18 @@ function renderSession(el, s, full, changed, keepTiles) {
   const pn = el.querySelector('.pn'); const pnt = s.projectName || 'Unassigned';
   if (pn.textContent !== pnt) { pn.textContent = pnt; pn.title = s.projectKey || ''; }
   const nm = s.name || s.live?.name;
-  el.querySelector('.sid').textContent = nm ? nm : 'Session ' + s.id.slice(0, 8);
+  el.querySelector('.sid').textContent = nm ? nm : 'Session ' + shortId(s.id, 8);
   el.querySelector('.sid').title = 'Session-ID ' + s.id;
   const sub = s.cwd && s.gitRoot && s.cwd !== s.gitRoot ? s.cwd.slice(s.gitRoot.length + 1) : '';
   const acc = accountOf(s.accountDir);
-  const accChip = S.accounts.length > 1 && (acc || s.email) ? `<span class="achip${acc?.active ? '' : ' other'}" title="${esc((acc?.auth?.email || s.email || '') + (acc ? '\n' + acc.dir : ''))}">${esc(acc ? accName(acc) : s.email)}</span>` : null;
+  const accChip = kind === 'claude' && S.accounts.length > 1 && (acc || s.email) ? `<span class="achip${acc?.active ? '' : ' other'}" title="${esc((acc?.auth?.email || s.email || '') + (acc ? '\n' + acc.dir : ''))}">${esc(acc ? accName(acc) : s.email)}</span>` : null;
   const bits = [accChip, s.branch ? '⎇ ' + s.branch : null, sub ? '/' + sub : null,
     s.model ? esc(s.model) : null, s.ctxPct != null ? `context ${Math.round(s.ctxPct)}%` : null, 'since ' + clock(s.firstSeen),
     `${ags.filter((a) => !a.isMain).length} subagents` + (act ? ` · <i>${act} active</i>` : ''), fmtCost(cost),
     s.firstPrompt ? '“' + s.firstPrompt.slice(0, 90) + '”' : null].filter(Boolean);
   const info = bits.map((b) => b.startsWith('“') || b.startsWith('⎇') || b.startsWith('/') ? esc(b) : b).join(' · ');
   const ie = el.querySelector('.info'); if (ie.innerHTML !== info) ie.innerHTML = info;
-  const hint = !s.telemetry ? 'No telemetry from this session. It was probably started before setup: quit it and continue with “claude -c” in the same folder.' : '';
+  const hint = s.hint || (kind === 'claude' && !s.telemetry ? 'No telemetry from this session. It was probably started before setup: quit it and continue with “claude -c” in the same folder.' : '');
   const he = el.querySelector('.hint'); he.textContent = hint; he.style.display = hint ? '' : 'none';
   el.querySelector('.tcl').style.display = closed ? 'none' : '';
   const nDis = ags.filter((a) => S.dismissed.has(a.key)).length; const ud = el.querySelector('.undis');
@@ -851,7 +887,7 @@ function tileGesture(ev, c, mode) {
 const feedRO = new ResizeObserver((ents) => { if (!cfg.autoscroll) return; for (const e of ents) if (e.target._c?.stick) e.target.scrollTop = e.target.scrollHeight; });
 
 function buildTile(c, a) {
-  c.el.innerHTML = '<div class="th" title="Click: full feed · Drag: move"><div class="t1"><button class="cl" title="Collapse">▾</button><span class="dot"></span><div class="title"></div><div class="nums"></div><button class="x" title="Remove this tile (the session header can bring it back)">✕</button></div><div class="meta"></div><div class="tact"><span class="ai"></span><span class="al"></span><span class="ad"></span><span class="at"></span><div class="ap"><i></i></div></div></div><div class="prompt"></div><div class="res"></div><div class="feed-wrap"><div class="feed"></div><button class="jump" title="Scroll to the newest entry">↓ latest</button></div><div class="rz" title="Drag to resize"></div>';
+  c.el.innerHTML = '<div class="th" title="Click: full feed · Drag: move"><div class="t1"><button class="cl" title="Collapse">▾</button><span class="dot"></span><span class="abw"></span><div class="title"></div><div class="nums"></div><button class="x" title="Remove this tile (the session header can bring it back)">✕</button></div><div class="meta"></div><div class="tact"><span class="ai"></span><span class="al"></span><span class="ad"></span><span class="at"></span><div class="ap"><i></i></div></div></div><div class="prompt"></div><div class="res"></div><div class="feed-wrap"><div class="feed"></div><button class="jump" title="Scroll to the newest entry">↓ latest</button></div><div class="rz" title="Drag to resize"></div>';
   const th = c.el.querySelector('.th');
   th.addEventListener('click', (ev) => { if (c.dragged) { c.dragged = false; return; } if (!ev.target.closest('.cl, .x')) openDetail(a.key); });
   th.addEventListener('pointerdown', (ev) => { c.dragged = false; if (ev.button !== 0 || ev.target.closest('.cl, .x')) return; ev.preventDefault(); tileGesture(ev, c, 'move'); });
@@ -871,9 +907,9 @@ function metaText(a) {
   const parts = [];
   const run = S.runs.get(a.runKey); if (run?.kind === 'workflow') parts.push(run.name && run.name !== 'custom' ? run.name : 'workflow');
   if (!a.isMain) parts.push(a.type || 'Subagent');
-  if (a.agentId) parts.push(a.agentId.slice(0, 12));
-  if (a.parentAgentId) parts.push('↑ ' + a.parentAgentId.slice(0, 8));
-  if (a.model) parts.push(a.model.replace(/^claude-/, ''));
+  if (a.agentId) parts.push(shortId(a.agentId, 12));
+  if (a.parentAgentId) parts.push('↑ ' + shortId(a.parentAgentId, 8));
+  if (a.model) parts.push(agentKindOfAgent(a) === 'claude' ? a.model.replace(/^claude-/, '') : a.model);
   parts.push(isActive(a) ? 'running for ' + fmtDur(nowSrv() - a.firstSeen) : 'idle for ' + fmtDur(nowSrv() - a.lastSeen));
   return parts.join(' · ');
 }
@@ -881,6 +917,7 @@ function updateStatus(c, a) {
   setCollapsedUi(c);
   c.el.classList.toggle('active', isActive(a)); c.el.classList.toggle('err', a.errors > 0); c.el.classList.toggle('main', !!a.isMain);
   const m = c.el.querySelector('.meta'); const txt = metaText(a); if (m.textContent !== txt) m.textContent = txt;
+  const abw = c.el.querySelector('.abw'); const abh = badgeHtml(agentKindOfAgent(a)); if (abw.innerHTML !== abh) abw.innerHTML = abh;
   const done = agentDone(a);
   c.el.classList.toggle('done', done); // layoutGrid (after every renderSession) picks up the smaller default height
   if (done) showResult(c, a);
@@ -949,7 +986,7 @@ function entryHtml(e, full) {
     if (e.output != null && e.output !== '' && (full || n > 0)) {
       const lines = full ? e.output : e.output.split('\n').slice(0, n).join('\n');
       const cut = !full && (e.outLen > e.output.length || e.output.split('\n').length > n || lines.length > n * 70);
-      out = `<pre class="${e.outputKind === 'diff' ? 'diff' : ''}${cut ? ' cut' : ''}">${esc(lines)}</pre>` + (cut ? `<div class="more">… truncated (${e.outLen} chars)</div>` : '') + (e.srcTrunc ? '<div class="more">cut off by Claude Code at its content limit</div>' : '');
+      out = `<pre class="${e.outputKind === 'diff' ? 'diff' : ''}${cut ? ' cut' : ''}">${esc(lines)}</pre>` + (cut ? `<div class="more">… truncated (${e.outLen} chars)</div>` : '') + (e.srcTrunc ? '<div class="more">cut off by the agent at its content limit</div>' : '');
     }
     if (e.error) out += `<pre style="border-left-color:var(--err);color:var(--err)">${esc(e.error)}</pre>`;
     if (full && e.input) out += `<pre class="inp">${esc(JSON.stringify(e.input, null, 2))}</pre>`;
@@ -976,6 +1013,19 @@ function renderTabs(projs) {
   }).join('');
   if ($('tabs').innerHTML !== html) $('tabs').innerHTML = html;
 }
+// Agent filter: one toggle per kind that has sessions (hidden kinds stay listed so they can be shown again)
+function renderAgentFilter() {
+  const present = new Set([...S.sessions.values()].map(kindOf));
+  const kinds = Object.keys(AGENT_KINDS).filter((k) => present.has(k) || S.hiddenKinds.has(k));
+  const html = kinds.length > 1 || S.hiddenKinds.size ? kinds.map((k) => { const off = S.hiddenKinds.has(k);
+    return `<button data-k="${k}" class="${off ? 'off' : ''}" aria-pressed="${!off}" title="${esc(agentName(k))}: ${off ? 'hidden – click to show' : 'shown – click to hide'}">${badgeHtml(k)}</button>`; }).join('') : '';
+  if ($('agentsF').innerHTML !== html) $('agentsF').innerHTML = html;
+}
+$('agentsF').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button[data-k]'); if (!b) return;
+  const k = b.dataset.k; if (S.hiddenKinds.has(k)) S.hiddenKinds.delete(k); else S.hiddenKinds.add(k);
+  store.set('hideAgents', [...S.hiddenKinds]); render(true);
+});
 $('tabs').addEventListener('click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; S.proj = b.dataset.k; store.set('proj', S.proj); render(true); });
 
 // ------------------------------------------------------------ Limits & accounts
@@ -1151,35 +1201,43 @@ function checkWaiting() {
   let total = 0, newWaits = 0;
   for (const s of S.sessions.values()) {
     const st = sessStatus(s); const w = st.cls === 'wait';
+    if (!sessShown(s)) { prevWait.set(s.id, w); continue; }
     if (w) total++;
     const fresh = w && waitPrimed && !prevWait.get(s.id);
     if (fresh) newWaits++;
     if (fresh && cfg.notify && 'Notification' in window && Notification.permission === 'granted') {
-      const n = new Notification('Claude is waiting for you', { body: `${s.projectName || 'Session'} · ${s.name || s.live?.name || s.id.slice(0, 8)}\n${st.label}`, tag: 'wait-' + s.id });
+      const n = new Notification(`${agentName(kindOf(s))} is waiting for you`, { body: `${s.projectName || 'Session'} · ${s.name || s.live?.name || shortId(s.id, 8)}\n${st.label}`, tag: 'wait-' + s.id });
       n.onclick = () => { window.focus(); S.proj = projKey(s); store.set('proj', S.proj); render(true); n.close(); };
     }
     prevWait.set(s.id, w);
   }
   if (S.sessions.size) waitPrimed = true; // first data only primes, so a reload doesn't fire old waits
   if (newWaits && cfg.sound && Date.now() - lastChime > 3000) { lastChime = Date.now(); chime(); } // one chime per burst
-  const t = (cfg.titleBadge && total ? `(${total}) ` : '') + 'tessera · Claude Code';
+  const t = (cfg.titleBadge && total ? `(${total}) ` : '') + 'tessera · coding agents';
   if (document.title !== t) document.title = t;
 }
 
 function renderKpis(projs) {
   const sids = new Set((S.view === '*' ? projs : projs.filter((p) => p.key === S.view)).flatMap((p) => p.sessions.map((s) => s.id)));
-  let act = 0, cost = 0, n = 0, wait = 0;
-  for (const a of S.agents.values()) { if (!sids.has(a.sessionId)) continue; if (!a.isMain) n++; if (isActive(a)) act++; cost += a.cost; }
+  let act = 0, n = 0, wait = 0; const shown = [];
+  for (const a of S.agents.values()) { if (!sids.has(a.sessionId)) continue; if (!a.isMain) n++; if (isActive(a)) act++; shown.push(a); }
+  const cost = sumCost(shown);
   for (const id of sids) if (sessStatus(S.sessions.get(id)).cls === 'wait') wait++;
   $('kpis').innerHTML = (wait ? `<span style="color:var(--warn)"><b style="color:var(--warn)">${wait}</b> waiting for you</span>` : '') +
     `<span><b>${n}</b> subagents</span><span><b>${act}</b> active</span><span><b>${fmtCost(cost)}</b></span>`;
 }
 
 function emptyHtml() {
-  return `<div class="empty"><h3>No Claude Code session seen yet</h3>
-  After <code>node setup.js install</code>, every <b>newly started</b> Claude Code session sends its data here. Quit sessions that are already running once and continue them with <code>claude -c</code>.<br><br>
+  const ad = S.stats.adapters || {};
+  const src = Object.keys(ad).map((k) => `${esc(agentName(k))} ${ad[k].seen || 0}`).join(' · ');
+  return `<div class="empty"><h3>No agent session seen yet</h3>
+  Connect the agents you use (each one is opt-in), then start a <b>new</b> session:<br>
+  ${badgeHtml('claude')} Claude Code: <code>node setup.js install</code> – quit sessions that are already running once and continue them with <code>claude -c</code>.<br>
+  ${badgeHtml('codex')} Codex: <code>node setup.js install --codex</code><br>
+  ${badgeHtml('opencode')} opencode: <code>node setup.js install --opencode</code><br>
+  ${badgeHtml('pi')} pi: no config needed, its session files are read directly (<code>node setup.js install --pi</code> reports what it finds).<br><br>
   Each project (git repo) gets a tab, each session a section, each subagent a tile.<br><br>
-  OTLP endpoint: <code>${esc(location.origin)}</code> · protocol <code>http/json</code> · session status: ${esc(S.stats.poll || '–')}</div>`;
+  OTLP endpoint: <code>${esc(location.origin)}</code> · protocol <code>http/json</code> · session status: ${esc(S.stats.poll || '–')}${src ? ` · events seen: ${src}` : ''}</div>`;
 }
 
 // ------------------------------------------------------------ Detail view

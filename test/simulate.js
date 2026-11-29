@@ -238,6 +238,11 @@ function CodexSession(dir, branch) {
     patch: (f, diff) => item({ type: 'FileChange', id: 'call_' + hex(12), changes: { [path.join(dir, f)]: { type: 'update', unified_diff: diff, move_path: null } }, status: 'completed', stdout: 'Success.' }),
     tokens: (input, cached, output) => w('token_usage_record', { thread_id: id, turn_id: 'turn-1', session_id: id, response_id: 'resp_' + hex(4),
       usage: { input_tokens: input, cached_input_tokens: cached, cache_write_input_tokens: 0, output_tokens: output, reasoning_output_tokens: 0, total_tokens: input + output } }),
+    // plan limits as in codex token_count events (5 h and weekly window)
+    limits: (p5, pw) => w('event_msg', { type: 'token_count', info: null, rate_limits: { limit_id: 'codex', limit_name: null,
+      primary: { used_percent: p5, window_minutes: 300, resets_at: Math.floor(Date.now() / 1000) + 2 * 3600 },
+      secondary: { used_percent: pw, window_minutes: 10080, resets_at: Math.floor(Date.now() / 1000) + 3 * 86400 },
+      credits: { has_credits: false, unlimited: false, balance: '0' }, plan_type: 'plus', rate_limit_reached_type: null } }),
   };
 }
 async function codexFlow(C) {
@@ -251,6 +256,7 @@ async function codexFlow(C) {
   C.patch('src/util/slug.ts', '@@ -3,3 +3,3 @@\n-  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-");\n+  return s.normalize("NFKD").replace(/\\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");');
   await C.cmd('npm test -- slug', ' PASS  test/slug.test.ts\n  ✓ keeps umlauts (3 ms)\n  ✓ trims dashes (1 ms)');
   C.tokens(7400, 6800, 120);
+  C.limits(37, 18);
   C.say('slugify now strips diacritics before lowercasing; the new test passes.', true);
 }
 

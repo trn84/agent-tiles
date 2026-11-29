@@ -9,6 +9,8 @@
 const fs = require('fs'), path = require('path'), os = require('os');
 const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..');
+const net = require('net');
+const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 
 async function startServer(opts = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tessera-test-'));
@@ -21,15 +23,19 @@ async function startServer(opts = {}) {
   for (const [f, src] of Object.entries(opts.adapterSources || {})) fs.writeFileSync(path.join(app, 'adapters', f), src);
   if (opts.prepare) await opts.prepare(home);
 
-  const port = 4400 + Math.floor(Math.random() * 500);
-  const proc = spawn(process.execPath, [path.join(app, 'server.js')], { env: { ...process.env, ...(opts.env || {}), HOME: home, PORT: String(port), POLL_SESSIONS: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let out = ''; proc.stdout.on('data', (d) => { out += d; }); proc.stderr.on('data', (d) => { out += d; });
-  const url = (p) => `http://127.0.0.1:${port}${p}`;
-  for (let i = 0; i < 50; i++) {
-    try { if ((await fetch(url('/health'))).ok) break; } catch { /* not yet */ }
-    if (proc.exitCode != null) throw new Error('server exited: ' + out);
-    await new Promise((r) => setTimeout(r, 100));
+  // Test files run in parallel: take a port the OS reports as free, and wait for this server's own "running" line
+  // (a /health check could be answered by another test's server on the same port). Retry if the port was taken meanwhile.
+  let port, proc, out;
+  for (let attempt = 0; ; attempt++) {
+    port = await freePort();
+    proc = spawn(process.execPath, [path.join(app, 'server.js')], { env: { ...process.env, ...(opts.env || {}), HOME: home, PORT: String(port), POLL_SESSIONS: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    out = ''; proc.stdout.on('data', (d) => { out += d; }); proc.stderr.on('data', (d) => { out += d; });
+    for (let i = 0; i < 100 && proc.exitCode == null && !out.includes('tessera running'); i++) await new Promise((r) => setTimeout(r, 50));
+    if (out.includes('tessera running')) break;
+    if (proc.exitCode == null) proc.kill();
+    if (!/is in use/.test(out) || attempt >= 4) throw new Error('server did not start: ' + out);
   }
+  const url = (p) => `http://127.0.0.1:${port}${p}`;
   return {
     home, port, url,
     get output() { return out; },

@@ -39,7 +39,8 @@ const agents = new Map();   // agentKey -> agent
 const byAgentId = new Map();// agent_id -> agentKey (for spans without session.id)
 const dirty = new Set();
 let dirtyMeta = false;
-const stats = { logs: 0, spans: 0, lastIngest: 0, protobufWarned: false, poll: 'off' };
+const stats = { logs: 0, spans: 0, lastIngest: 0, protobufWarned: false, poll: 'off', adapters: {} };
+const adapterStats = (name) => stats.adapters[name] || (stats.adapters[name] = { seen: 0, skipped: 0 });
 
 const now = () => Date.now();
 
@@ -63,18 +64,18 @@ function anyValue(v) {
 const nanoToMs = (n) => { try { return n ? Number(BigInt(String(n)) / 1000000n) : 0; } catch { return 0; } };
 
 // ---------------------------------------------------------------- Sessions & projects
-function getSession(id, ts) {
+function getSession(id, ts, agent = 'claude') {
   if (!id) id = 'unknown';
   let s = sessions.get(id);
   if (!s) {
-    s = { id, cwd: null, gitRoot: null, branch: null, projectKey: null, projectName: null,
+    s = { id, agent, cwd: null, gitRoot: null, branch: null, projectKey: null, projectName: null,
           firstSeen: ts, lastSeen: ts, telemetry: false, live: null, liveAt: 0, lastResolve: 0, firstPrompt: null,
           name: null, email: null, model: null, ctxPct: null, accountDir: null };
     sessions.set(id, s);
     dirtyMeta = true;
   }
   if (ts > s.lastSeen) s.lastSeen = ts;
-  if (!s.cwd) resolveSession(s);
+  if (!s.cwd && s.agent === 'claude') resolveSession(s);
   return s;
 }
 
@@ -240,7 +241,7 @@ async function resolveSession(s) {
     }
   } catch { /* retry later */ }
 }
-setInterval(() => { for (const s of sessions.values()) if (!s.cwd || !s.accountDir) resolveSession(s); }, 5000);
+setInterval(() => { for (const s of sessions.values()) if (s.agent === 'claude' && (!s.cwd || !s.accountDir)) resolveSession(s); }, 5000);
 
 // Live status via "claude agents --json" (documented interface) – per config dir.
 // Polled: the default account, the active account and accounts with sessions in the last hour.
@@ -325,67 +326,140 @@ function accountSummary(a) {
            sessionsLive: sess.filter((s) => s.live || now() - s.lastSeen < 120000).length, loginCommand: loginCommand(a.dir) };
 }
 
-// ---------------------------------------------------------------- Runs & agents
-function runKeyFor(a, isMain) {
-  if (a['workflow.run_id']) return 'wf:' + a['workflow.run_id'];
-  const s = a['session.id'] || 'unknown';
-  return (isMain ? 'main:' : 'sub:') + s;
+// ---------------------------------------------------------------- Runs & agents (agent-neutral ingest API)
+// Every source reports activity through ingestAgent / ingestFeed / ingestUsage / ingestTool / ingestSession:
+// the Claude Code handlers below and the adapters in adapters/*.js. Ids from other agents are namespaced
+// ("codex:<id>") so they cannot collide; Claude ids stay as they are (saved tile layouts keep working).
+const AGENT_KINDS = ['claude', 'codex', 'opencode', 'pi'];
+const nsId = (kind, id) => (!id || kind === 'claude' ? id || null : kind + ':' + id);
+
+function runKeyFor(runId, sessionId, isMain) {
+  if (runId) return 'wf:' + runId;
+  return (isMain ? 'main:' : 'sub:') + (sessionId || 'unknown');
 }
-function getRun(key, a, ts, sessionId) {
+function getRun(key, runId, runName, ts, sessionId) {
   let r = runs.get(key);
   if (!r) {
     const kind = key.startsWith('wf:') ? 'workflow' : key.startsWith('main:') ? 'main' : 'subagents';
-    r = { key, kind, runId: a['workflow.run_id'] || null, name: a['workflow.name'] || null,
+    r = { key, kind, runId: runId || null, name: runName || null,
           sessionId, firstSeen: ts, lastSeen: ts, agents: [] };
     runs.set(key, r);
   }
-  if (!r.name && a['workflow.name']) r.name = a['workflow.name'];
+  if (!r.name && runName) r.name = runName;
   if (!r.sessionId && sessionId) r.sessionId = sessionId;
   r.lastSeen = Math.max(r.lastSeen, ts);
   dirtyMeta = true;
   return r;
 }
 
-function getAgent(a, ts) {
-  const agentId = a['agent_id'] || null;
-  let session = a['session.id'] || null;
+// o = { agent, sessionId, agentId, parentAgentId, runId, runName, email, cwd, branch } – all optional except agent.
+// No agentId means the session's main agent.
+function ingestAgent(o, ts) {
+  const kind = AGENT_KINDS.includes(o.agent) ? o.agent : 'claude';
+  const agentId = nsId(kind, o.agentId);
+  const runId = nsId(kind, o.runId);
+  let session = nsId(kind, o.sessionId);
   if (agentId && !session && byAgentId.has(agentId)) session = agents.get(byAgentId.get(agentId))?.sessionId || null;
   const key = agentId ? (session || '?') + '|' + agentId : 'main|' + (session || 'unknown');
 
-  const s = getSession(session, ts);
+  const s = getSession(session, ts, kind);
   s.telemetry = true;
-  if (!s.email && a['user.email']) { s.email = a['user.email']; dirtyMeta = true; }
-  if (!s.accountDir && s.email) { const acc = accountByEmail(s.email); if (acc) { s.accountDir = acc.dir; dirtyMeta = true; } }
-  if (!s.cwd) { // optional hints: custom resource attribute project.dir, or the folder from the desktop app
-    const hp = a['workspace.host_paths'];
-    if (a['project.dir']) setCwd(s, a['project.dir'], null);
-    else if (Array.isArray(hp) && hp.length) setCwd(s, hp[0], null);
-  }
+  if (!s.email && o.email) { s.email = o.email; dirtyMeta = true; }
+  if (!s.cwd && o.cwd) setCwd(s, o.cwd, o.branch || null);
 
   let ag = agents.get(key);
   if (!ag) {
     const isMain = !agentId;
-    const rk = runKeyFor({ ...a, 'session.id': s.id }, isMain);
-    const run = getRun(rk, a, ts, s.id);
-    ag = { key, agentId, parentAgentId: a['parent_agent_id'] || null, sessionId: s.id,
+    const rk = runKeyFor(runId, s.id, isMain);
+    const run = getRun(rk, runId, o.runName, ts, s.id);
+    ag = { key, agentId, parentAgentId: nsId(kind, o.parentAgentId), sessionId: s.id,
            runKey: rk, isMain, type: null, model: null, prompt: null, firstSeen: ts, lastSeen: ts,
-           cost: 0, tokIn: 0, tokOut: 0, tokCache: 0, tools: 0, errors: 0, requests: 0,
+           cost: null, tokIn: 0, tokOut: 0, tokCache: 0, tools: 0, errors: 0, requests: 0,
            feed: [], toolIdx: new Map() };
     agents.set(key, ag);
     run.agents.push(key);
     if (agentId) byAgentId.set(agentId, key);
     prune();
-  } else if (a['workflow.run_id'] && !ag.runKey.startsWith('wf:')) {
+  } else if (runId && !ag.runKey.startsWith('wf:')) {
     const old = runs.get(ag.runKey);
     if (old) old.agents = old.agents.filter((k) => k !== key);
-    ag.runKey = runKeyFor(a, ag.isMain);
-    getRun(ag.runKey, a, ts, ag.sessionId).agents.push(key);
+    ag.runKey = runKeyFor(runId, ag.sessionId, ag.isMain);
+    getRun(ag.runKey, runId, o.runName, ts, ag.sessionId).agents.push(key);
   }
-  if (!ag.parentAgentId && a['parent_agent_id']) ag.parentAgentId = a['parent_agent_id'];
+  if (!ag.parentAgentId && o.parentAgentId) ag.parentAgentId = nsId(kind, o.parentAgentId);
   if (ts > ag.lastSeen) ag.lastSeen = ts;
   const run = runs.get(ag.runKey);
   if (run && ts > run.lastSeen) { run.lastSeen = ts; dirtyMeta = true; }
   dirty.add(key);
+  return ag;
+}
+
+// Session metadata from a source (name, model, cwd, branch, firstPrompt, hint, live state). Returns the session.
+// hint: a short text shown in the session header, e.g. how to enable missing telemetry (null clears it).
+function ingestSession(kind, sessionId, ts, f = {}) {
+  const s = getSession(nsId(kind, sessionId), ts, kind);
+  if (f.cwd) setCwd(s, f.cwd, f.branch || null);
+  for (const k of ['name', 'model', 'firstPrompt']) if (f[k] && s[k] !== f[k]) { s[k] = k === 'firstPrompt' ? String(f[k]).slice(0, 300) : f[k]; dirtyMeta = true; }
+  if ('hint' in f && s.hint !== f.hint) { s.hint = f.hint || null; dirtyMeta = true; }
+  if ('live' in f) { s.live = f.live; s.liveAt = now(); dirtyMeta = true; }
+  return s;
+}
+
+// Feed entry of type user | text | error | note. A main agent's first user prompt becomes its prompt.
+function ingestFeed(ag, t, text, ts, seq) {
+  if (text == null || text === '') return;
+  if (t === 'user' && ag.isMain) {
+    ag.prompt = text;
+    const s = sessions.get(ag.sessionId);
+    if (s && !s.firstPrompt) { s.firstPrompt = String(text).slice(0, 300); dirtyMeta = true; }
+  }
+  if (t === 'error') ag.errors++;
+  pushFeed(ag, { t, ts, seq, text: t === 'user' || t === 'text' ? clip(String(text), MAX_OUTPUT) : String(text) });
+  dirty.add(ag.key);
+}
+
+// One model request: u = { cost, tokIn, tokOut, tokCache, model, type }. cost stays null until a source reports one.
+function ingestUsage(ag, u = {}) {
+  ag.requests++;
+  if (u.cost != null && Number.isFinite(Number(u.cost))) ag.cost = (ag.cost || 0) + Number(u.cost);
+  ag.tokIn += Number(u.tokIn) || 0;
+  ag.tokOut += Number(u.tokOut) || 0;
+  ag.tokCache += Number(u.tokCache) || 0;
+  if (u.model) ag.model = u.model;
+  if (u.type && !ag.isMain) ag.type = u.type;
+  dirty.add(ag.key);
+}
+
+// Tool call, created or merged by id: t = { id, ts, seq, name, input, summary, ok, ms, error, output, outputKind, srcTrunc }
+function ingestTool(ag, t) {
+  const e = upsertTool(ag, t.id || null, t.ts || now());
+  if (e.seq == null && t.seq != null) e.seq = t.seq;
+  if (t.name) e.name = e.name || t.name;
+  if (t.input && typeof t.input === 'object') e.input = t.input;
+  if (t.ms != null && Number(t.ms)) e.ms = Number(t.ms);
+  if (t.output != null && !isRedacted(t.output)) {
+    e.output = clip(String(t.output), MAX_OUTPUT);
+    e.outputKind = t.outputKind || 'output';
+    if (t.srcTrunc) e.outputTruncatedAtSource = true;
+  }
+  e.summary = t.summary || e.summary || toolSummary(e.name, e.input, {});
+  if (t.ok != null) {
+    e.ok = !!t.ok;
+    if (!e.ok && !e.errCounted) { e.errCounted = true; e.error = t.error || 'error'; ag.errors++; }
+    if (!e.counted) { e.counted = true; ag.tools++; }
+  }
+  dirty.add(ag.key);
+  return e;
+}
+
+// Claude Code: telemetry attributes -> ingest API
+function getAgent(a, ts) {
+  const hp = a['workspace.host_paths']; // optional hints: custom resource attribute project.dir, or the folder from the desktop app
+  const ag = ingestAgent({ agent: 'claude', sessionId: a['session.id'], agentId: a['agent_id'], parentAgentId: a['parent_agent_id'],
+    runId: a['workflow.run_id'], runName: a['workflow.name'], email: a['user.email'],
+    cwd: a['project.dir'] || (Array.isArray(hp) && hp.length ? hp[0] : null) }, ts);
+  const s = sessions.get(ag.sessionId);
+  if (s && !s.accountDir && s.email) { const acc = accountByEmail(s.email); if (acc) { s.accountDir = acc.dir; dirtyMeta = true; } }
   return ag;
 }
 
@@ -532,17 +606,34 @@ async function handleBody(a, ag, isRequest, ts) {
 }
 
 // ---------------------------------------------------------------- Logs
+// OTLP routing: an adapter that claims the resource (by service.name etc.) gets it; Claude Code is the
+// fallback for its own service/scope names or a missing service.name; anything else is counted and dropped.
+function otlpRoute(res, scopeName) {
+  for (const ad of ADAPTERS) { try { if (ad.matchResource?.(res, scopeName)) return ad; } catch { /* broken adapter */ } }
+  const svc = res['service.name'];
+  if (!svc || /claude/i.test(String(svc)) || /claude_code/.test(scopeName || '')) return CLAUDE;
+  return null;
+}
+const CLAUDE = { name: 'claude' };
+
 function ingestLogs(payload) {
   for (const rl of payload.resourceLogs || []) {
     const res = attrsToObj(rl.resource?.attributes);
     for (const sl of rl.scopeLogs || []) {
+      const ad = otlpRoute(res, sl.scope?.name);
+      const st = adapterStats(ad ? ad.name : 'unknown');
       for (const lr of sl.logRecords || []) {
-        stats.logs++;
+        stats.logs++; st.seen++;
+        if (!ad) { st.skipped++; continue; }
+        if (ad !== CLAUDE) {
+          try { if (ad.logRecord(lr, res, sl.scope) === false) st.skipped++; } catch (e) { st.skipped++; console.error(`[${ad.name}] log`, e.message); }
+          continue;
+        }
         const a = Object.assign({}, res, attrsToObj(lr.attributes));
         let ev = a['event.name'] || (lr.body && anyValue(lr.body)) || '';
         ev = String(ev).replace(/^claude_code\./, '');
         const ts = Date.parse(a['event.timestamp']) || nanoToMs(lr.timeUnixNano) || now();
-        try { handleEvent(ev, a, ts); } catch (e) { console.error('Event', ev, e.message); }
+        try { if (handleEvent(ev, a, ts) === false) st.skipped++; } catch (e) { st.skipped++; console.error('Event', ev, e.message); }
       }
     }
   }
@@ -555,44 +646,38 @@ const IGNORE_EVENTS = new Set(['plugin_loaded', 'managed_settings_resolved', 'ho
 // Side requests of the main session (titles, summaries …) that don't deserve feed entries
 const SIDE_QUERIES = /title|compact|summar|suggest|classifier|hook|quota|topic|away/i;
 
+// Returns false when the event is deliberately not used (counted as skipped in stats.adapters.claude).
 function handleEvent(ev, a, ts) {
-  if (IGNORE_EVENTS.has(ev)) return;
+  if (IGNORE_EVENTS.has(ev)) return false;
   const side = !a['agent_id'] && SIDE_QUERIES.test(a['query_source'] || '');
   if (ev === 'api_request_body' || ev === 'api_response_body') {
     if (side) { handleBody(a, null, false, ts); return; }
     handleBody(a, getAgent(a, ts), ev === 'api_request_body', ts);
     return;
   }
-  if (side && /^api_/.test(ev)) return;
+  if (side && /^api_/.test(ev)) return false;
 
   const ag = getAgent(a, ts);
   switch (ev) {
     case 'user_prompt': {
       const p = a['prompt_text'] || a['prompt'];
-      if (!isRedacted(p)) {
-        if (ag.isMain) { ag.prompt = p; const s = sessions.get(ag.sessionId); if (s && !s.firstPrompt) { s.firstPrompt = p.slice(0, 300); dirtyMeta = true; } }
-        pushFeed(ag, { t: 'user', ts, seq: a['event.sequence'], text: clip(p, MAX_OUTPUT) });
-      }
+      if (!isRedacted(p)) ingestFeed(ag, 'user', p, ts, a['event.sequence']);
       break;
     }
     case 'api_request': {
-      ag.requests++;
-      ag.cost += Number(a['cost_usd']) || 0;
-      ag.tokIn += Number(a['input_tokens']) || 0;
-      ag.tokOut += Number(a['output_tokens']) || 0;
-      ag.tokCache += (Number(a['cache_read_tokens']) || 0) + (Number(a['cache_creation_tokens']) || 0);
-      if (a['model']) ag.model = a['model'];
-      if (a['agent.name'] && !ag.isMain) ag.type = a['agent.name'];
+      ingestUsage(ag, { cost: a['cost_usd'] != null ? Number(a['cost_usd']) || 0 : null,
+        tokIn: a['input_tokens'], tokOut: a['output_tokens'],
+        tokCache: (Number(a['cache_read_tokens']) || 0) + (Number(a['cache_creation_tokens']) || 0),
+        model: a['model'], type: a['agent.name'] });
       break;
     }
     case 'api_error': case 'api_refusal': case 'api_retries_exhausted': {
-      ag.errors++;
-      pushFeed(ag, { t: 'error', ts, seq: a['event.sequence'], text: `${ev}: ${a['error'] || a['status_code'] || ''}`.trim() });
+      ingestFeed(ag, 'error', `${ev}: ${a['error'] || a['status_code'] || ''}`.trim(), ts, a['event.sequence']);
       break;
     }
     case 'assistant_response': {
       const r = a['response'];
-      if (!isRedacted(r)) pushFeed(ag, { t: 'text', ts, seq: a['event.sequence'], text: clip(r, MAX_OUTPUT) });
+      if (!isRedacted(r)) ingestFeed(ag, 'text', r, ts, a['event.sequence']);
       break;
     }
     case 'tool_result': {
@@ -617,12 +702,11 @@ function handleEvent(ev, a, ts) {
       break;
     }
     case 'subagent_completed': {
-      pushFeed(ag, { t: 'note', ts, seq: a['event.sequence'],
-        text: `Subagent finished: ${a['agent_type'] || ''} · ${a['total_tool_uses'] ?? '?'} Tools · ${fmtMs(a['duration_ms'])}` });
+      ingestFeed(ag, 'note', `Subagent finished: ${a['agent_type'] || ''} · ${a['total_tool_uses'] ?? '?'} Tools · ${fmtMs(a['duration_ms'])}`, ts, a['event.sequence']);
       break;
     }
-    case 'compaction': pushFeed(ag, { t: 'note', ts, seq: a['event.sequence'], text: 'Context compacted' }); break;
-    default: break;
+    case 'compaction': ingestFeed(ag, 'note', 'Context compacted', ts, a['event.sequence']); break;
+    default: return false;
   }
 }
 function fmtMs(ms) { ms = Number(ms) || 0; return ms > 60000 ? `${Math.round(ms / 60000)} min` : `${Math.round(ms / 1000)} s`; }
@@ -632,10 +716,17 @@ function ingestTraces(payload) {
   for (const rs of payload.resourceSpans || []) {
     const res = attrsToObj(rs.resource?.attributes);
     for (const ss of rs.scopeSpans || []) {
+      const ad = otlpRoute(res, ss.scope?.name);
+      const st = adapterStats(ad ? ad.name : 'unknown');
       for (const sp of ss.spans || []) {
-        stats.spans++;
-        if (sp.name !== 'claude_code.tool') continue;
-        try { ingestToolSpan(sp, res); } catch (e) { console.error('Span', e.message); }
+        stats.spans++; st.seen++;
+        if (!ad) { st.skipped++; continue; }
+        if (ad !== CLAUDE) {
+          try { if (ad.span(sp, res, ss.scope) === false) st.skipped++; } catch (e) { st.skipped++; console.error(`[${ad.name}] span`, e.message); }
+          continue;
+        }
+        if (sp.name !== 'claude_code.tool') { st.skipped++; continue; }
+        try { ingestToolSpan(sp, res); } catch (e) { st.skipped++; console.error('Span', e.message); }
       }
     }
   }
@@ -741,15 +832,15 @@ function agentSummary(ag, full, tileFeed = TILE_FEED) {
   };
 }
 function runSummary(r) {
-  let cost = 0, tools = 0, last = 0;
-  for (const k of r.agents) { const ag = agents.get(k); if (!ag) continue; cost += ag.cost; tools += ag.tools; last = Math.max(last, ag.lastSeen); }
+  let cost = null, tools = 0, last = 0; // cost stays null when no agent of the run reported one
+  for (const k of r.agents) { const ag = agents.get(k); if (!ag) continue; if (ag.cost != null) cost = (cost || 0) + ag.cost; tools += ag.tools; last = Math.max(last, ag.lastSeen); }
   return { key: r.key, kind: r.kind, runId: r.runId, name: r.name, sessionId: r.sessionId, firstSeen: r.firstSeen,
            lastSeen: Math.max(r.lastSeen, last), agentCount: r.agents.length, cost, tools };
 }
 function sessionSummary(s) {
-  return { id: s.id, cwd: s.cwd, gitRoot: s.gitRoot, branch: s.branch, projectKey: s.projectKey, projectName: s.projectName,
+  return { id: s.id, agent: s.agent, cwd: s.cwd, gitRoot: s.gitRoot, branch: s.branch, projectKey: s.projectKey, projectName: s.projectName,
            firstSeen: s.firstSeen, lastSeen: s.lastSeen, telemetry: s.telemetry, live: s.live, firstPrompt: s.firstPrompt,
-           name: s.name, email: s.email, model: s.model, ctxPct: s.ctxPct, accountDir: s.accountDir };
+           name: s.name, email: s.email, model: s.model, ctxPct: s.ctxPct, accountDir: s.accountDir, hint: s.hint || null };
 }
 function meta() {
   return { sessions: [...sessions.values()].map(sessionSummary), runs: [...runs.values()].map(runSummary),
@@ -775,6 +866,39 @@ setInterval(() => {
   }
 }, 400);
 setInterval(() => { for (const c of clients.keys()) c.write(': ping\n\n'); }, 15000);
+
+// ---------------------------------------------------------------- Source adapters (adapters/*.js)
+// Each file exports a factory  (ctx) => ({ name, label, matchResource?(res, scopeName), logRecord?(lr, res, scope),
+// span?(sp, res, scope), start?() }). name is one of AGENT_KINDS. logRecord/span return false for records they skip.
+// Adapters never require server.js; everything they need is in ctx.
+const ADAPTERS = (() => {
+  const dir = path.join(__dirname, 'adapters');
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort(); } catch { return []; }
+  const out = [];
+  for (const f of files) {
+    try {
+      const factory = require(path.join(dir, f));
+      if (typeof factory !== 'function') continue;
+      let name = path.basename(f, '.js');
+      const ctx = {
+        ingest: { agent: ingestAgent, session: ingestSession, feed: ingestFeed, usage: ingestUsage, tool: ingestTool },
+        util: { attrsToObj, anyValue, nanoToMs, clip, safeJson, isRedacted, toolSummary, findGitRoot, now },
+        get stats() { return adapterStats(name); },
+        HOME, MAX_OUTPUT, env: process.env,
+        log: (...m) => console.log(`[${name}]`, ...m),
+      };
+      const ad = factory(ctx);
+      if (!ad || !AGENT_KINDS.includes(ad.name) || ad.name === 'claude') { console.error(`Adapter ${f}: invalid name`); continue; }
+      name = ad.name;
+      adapterStats(name);
+      out.push(ad);
+    } catch (e) { console.error(`Adapter ${f} failed to load:`, e.message); }
+  }
+  return out;
+})();
+adapterStats('claude');
+for (const ad of ADAPTERS) { try { ad.start?.(); } catch (e) { console.error(`[${ad.name}] start failed:`, e.message); } }
 
 // ---------------------------------------------------------------- HTTP
 function readBody(req) {

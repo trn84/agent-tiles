@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// tessera (agent-tiles) – local live dashboard for all Claude Code sessions, their subagents and workflows.
+// tessera (formerly agent-tiles) – local live dashboard for coding agents: sessions, subagents and workflows.
 // Receives OpenTelemetry (OTLP/HTTP, JSON) directly from Claude Code and shows every agent as a tile:
 // prompt, tool calls, terminal output, response text – grouped by project (git repo) and session.
 // No dependencies, Node >= 18 only.
@@ -17,11 +17,15 @@ const PORT = parseInt(process.env.PORT || '4318', 10);
 const HOST = process.env.HOST || '127.0.0.1';
 const HOME = os.homedir();
 const DEFAULT_DIR = path.join(HOME, '.claude');               // default config dir (no CLAUDE_CONFIG_DIR)
-const BASE = path.join(HOME, '.claude-agent-tiles');
+// Data dir ~/.tessera; an install from before the rename that setup has not moved yet still uses ~/.claude-agent-tiles
+const BASE = (() => {
+  const nu = path.join(HOME, '.tessera'), old = path.join(HOME, '.claude-agent-tiles');
+  return !fs.existsSync(nu) && fs.existsSync(old) ? old : nu;
+})();
 const ACCOUNTS_FILE = path.join(BASE, 'accounts.json');
 const ACTIVE_FILE = path.join(BASE, 'active');
 const LIMITS_FILE = path.join(BASE, 'limits.json'); // last known usage limits per account, survives restarts
-const BODIES_DIR = path.resolve(process.env.BODIES_DIR || path.join(os.homedir(), '.claude-agent-tiles', 'bodies'));
+const BODIES_DIR = path.resolve(process.env.BODIES_DIR || path.join(BASE, 'bodies'));
 const KEEP_BODIES = process.env.KEEP_BODIES === '1';
 const CLAUDE_BIN = process.env.CLAUDE_BIN || 'claude';
 const POLL_SESSIONS = process.env.POLL_SESSIONS !== '0';   // "claude agents --json" for live status
@@ -114,8 +118,8 @@ function readBranch(root) {
 }
 
 // ---------------------------------------------------------------- Accounts (one config dir per account)
-// Registry: ~/.claude-agent-tiles/accounts.json  [{ dir, label }]
-// Active account: ~/.claude-agent-tiles/active (a path) – the shell function claude() reads it on start.
+// Registry: ~/.tessera/accounts.json  [{ dir, label }]
+// Active account: ~/.tessera/active (a path) – the shell function claude() reads it on start.
 const accounts = new Map(); // dir -> { dir, label, auth, limits, configured, lastUsed }
 const sameDir = (a, b) => path.resolve(a) === path.resolve(b);
 function envFor(dir) {
@@ -134,7 +138,7 @@ function discoverDirs() {
   const out = [DEFAULT_DIR];
   try {
     for (const name of fs.readdirSync(HOME)) {
-      if (!/^\.claude[-_.]/i.test(name) || /agent-tiles/.test(name)) continue;
+      if (!/^\.claude[-_.]/i.test(name) || /agent-tiles/.test(name)) continue; // ~/.claude-agent-tiles: tessera's old data dir (or its link)
       const d = path.join(HOME, name);
       try {
         if (!fs.statSync(d).isDirectory()) continue;
@@ -150,7 +154,7 @@ function isConfigured(dir) {
 }
 function hasOurStatusLine(dir) {
   const sl = readJson(path.join(dir, 'settings.json'), {})?.statusLine;
-  return !!(sl && typeof sl.command === 'string' && sl.command.includes('statusline.js') && sl.command.includes('.claude-agent-tiles'));
+  return !!(sl && typeof sl.command === 'string' && sl.command.includes('statusline.js') && /\.(tessera|claude-agent-tiles)[\\/]/.test(sl.command));
 }
 // Limits only arrive via the status line (terminal sessions), so keep the last known values on disk.
 const savedLimits = (() => { const o = readJson(LIMITS_FILE, {}); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; })();

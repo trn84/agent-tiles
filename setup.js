@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Setup for agent-tiles across all Claude Code accounts (one config dir per account).
+// Setup for tessera (formerly agent-tiles) across all Claude Code accounts (one config dir per account).
 //
 //   node setup.js install            install the dashboard, configure every account dir found,
 //                                    add the "claude" shell function for account switching, autostart
@@ -22,14 +22,22 @@ const os = require('os');
 const { execFileSync, spawn } = require('child_process');
 
 const HOME = os.homedir();
-const BASE = path.join(HOME, '.claude-agent-tiles');
-const APP = path.join(BASE, 'app');
-const STATE = path.join(BASE, 'installed.json');
-const ACCOUNTS = path.join(BASE, 'accounts.json');
-const ACTIVE = path.join(BASE, 'active');
-const LOG = path.join(BASE, 'server.log');
+// Data dir. Before the rename it was ~/.claude-agent-tiles; install moves it and leaves a link at the old path,
+// so running Claude sessions (status line command) and open shells (claude() reads "active") keep working.
+const NEW_BASE = path.join(HOME, '.tessera');
+const OLD_BASE = path.join(HOME, '.claude-agent-tiles');
+const lexists = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
+const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
+const notMigrated = () => !lexists(NEW_BASE) && lexists(OLD_BASE) && !isLink(OLD_BASE); // old install, not moved yet
+let BASE, APP, STATE, ACCOUNTS, ACTIVE, LOG;
+function setBase(b) {
+  BASE = b; APP = path.join(b, 'app'); STATE = path.join(b, 'installed.json');
+  ACCOUNTS = path.join(b, 'accounts.json'); ACTIVE = path.join(b, 'active'); LOG = path.join(b, 'server.log');
+}
+setBase(notMigrated() ? OLD_BASE : NEW_BASE); // until install migrates, every other command keeps using the old dir
 const DEFAULT_DIR = path.join(HOME, '.claude');
-const LABEL = 'dev.claude-agent-tiles';
+const LABEL = 'dev.tessera';
+const OLD_LABEL = 'dev.claude-agent-tiles';
 const args = process.argv.slice(2);
 const positional = args.filter((a) => !a.startsWith('--'));
 const cmd = positional[0] || 'help';
@@ -77,7 +85,7 @@ const ENV = {
   OTEL_LOG_TOOL_CONTENT: '1',
   OTEL_LOG_RAW_API_BODIES: '1', // inline (max 60 KB) – no files on disk
 };
-const isOurStatusLine = (sl) => !!(sl && typeof sl.command === 'string' && sl.command.includes('statusline.js') && sl.command.includes('.claude-agent-tiles'));
+const isOurStatusLine = (sl) => !!(sl && typeof sl.command === 'string' && sl.command.includes('statusline.js') && /\.(tessera|claude-agent-tiles)[\\/]/.test(sl.command));
 const isTelemetryKey = (k) => k.startsWith('OTEL_') || k === 'CLAUDE_CODE_ENABLE_TELEMETRY' || k === 'CLAUDE_CODE_ENHANCED_TELEMETRY_BETA';
 
 // ---------------------------------------------------------------- Account dirs
@@ -114,7 +122,7 @@ function readSettings(dir) {
 function writeSettings(dir, obj) {
   const f = path.join(dir, 'settings.json');
   fs.mkdirSync(dir, { recursive: true });
-  if (fs.existsSync(f)) fs.copyFileSync(f, `${f}.bak-agent-tiles-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  if (fs.existsSync(f)) fs.copyFileSync(f, `${f}.bak-tessera-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   fs.writeFileSync(f, JSON.stringify(obj, null, 2) + '\n');
 }
 
@@ -168,16 +176,16 @@ function unconfigureDir(dir, st) {
 }
 
 // ---------------------------------------------------------------- Shell function for account switching
-const RC_START = '# >>> agent-tiles: account switching >>>';
-const RC_END = '# <<< agent-tiles <<<';
+const RC_START = '# >>> tessera: account switching >>>';
+const RC_END = '# <<< tessera <<<';
 const RC_BLOCK = `${RC_START}
 # Starts "claude" with the account selected in the dashboard (CLAUDE_CONFIG_DIR).
-# An explicitly set CLAUDE_CONFIG_DIR wins. Remove: node ~/.claude-agent-tiles/app/setup.js uninstall
+# An explicitly set CLAUDE_CONFIG_DIR wins. Remove: node ~/.tessera/app/setup.js uninstall
 function claude {
   local _bin=claude
   [ -x "$HOME/.claude/local/claude" ] && _bin="$HOME/.claude/local/claude"
-  if [ -z "\${CLAUDE_CONFIG_DIR:-}" ] && [ -s "$HOME/.claude-agent-tiles/active" ]; then
-    local _d; _d="$(head -n1 "$HOME/.claude-agent-tiles/active")"
+  if [ -z "\${CLAUDE_CONFIG_DIR:-}" ] && [ -s "$HOME/.tessera/active" ]; then
+    local _d; _d="$(head -n1 "$HOME/.tessera/active")"
     if [ -n "$_d" ] && [ "$_d" != "$HOME/.claude" ] && [ -d "$_d" ]; then
       CLAUDE_CONFIG_DIR="$_d" command "$_bin" "$@"; return
     fi
@@ -191,15 +199,18 @@ function rcFiles() {
   if (cands.length) return cands;
   return [path.join(HOME, process.platform === 'darwin' ? '.zshrc' : '.bashrc')];
 }
-const RC_STARTS = [RC_START, '# >>> agent-tiles: Konto-Wechsel >>>']; // incl. marker of the earlier German version
+// Current markers first, then the ones from before the rename (incl. the earlier German version)
+const RC_MARKERS = [[RC_START, RC_END], ['# >>> agent-tiles: account switching >>>', '# <<< agent-tiles <<<'], ['# >>> agent-tiles: Konto-Wechsel >>>', '# <<< agent-tiles <<<']];
+const hasOldRcBlock = (txt) => RC_MARKERS.slice(1).some(([start]) => txt.includes(start));
 function stripBlock(txt) {
-  for (const start of RC_STARTS) {
+  for (const [start, end] of RC_MARKERS) {
     const i = txt.indexOf(start); if (i < 0) continue;
-    const j = txt.indexOf(RC_END, i); if (j < 0) continue;
-    txt = (txt.slice(0, i) + txt.slice(j + RC_END.length)).replace(/\n{3,}/g, '\n\n');
+    const j = txt.indexOf(end, i); if (j < 0) continue;
+    txt = (txt.slice(0, i) + txt.slice(j + end.length)).replace(/\n{3,}/g, '\n\n');
   }
   return txt;
 }
+const writeRcBlock = (f, txt) => fs.writeFileSync(f, stripBlock(txt).replace(/\s*$/, '\n') + '\n' + RC_BLOCK);
 function installShell() {
   if (process.platform === 'win32') { say('  Shell function: not set up automatically on Windows – see README'); return []; }
   const files = rcFiles();
@@ -207,7 +218,7 @@ function installShell() {
     const txt = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
     const alias = stripBlock(txt).split('\n').find((l) => /^\s*alias\s+claude=/.test(l));
     if (alias) say(`  ⚠ ${f} contains "${alias.trim()}". An alias takes precedence over the function – remove it, otherwise account switching won't work.`);
-    fs.writeFileSync(f, stripBlock(txt).replace(/\s*$/, '\n') + '\n' + RC_BLOCK);
+    writeRcBlock(f, txt);
     say(`  Shell function "claude" in ${f}`);
   }
   return files;
@@ -251,7 +262,7 @@ const claude = {
 // Each agent: { label, found(), configure(st) → { ok, msg, hint? }, unconfigure(st) → msg|null, status(st) → string }.
 // What was added is recorded in st.agents[<name>], so uninstall removes exactly that.
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
-const backup = (f) => { const b = `${f}.bak-agent-tiles-${stamp()}`; fs.copyFileSync(f, b); return b; };
+const backup = (f) => { const b = `${f}.bak-tessera-${stamp()}`; fs.copyFileSync(f, b); return b; };
 function onPath(bin) {
   for (const d of (process.env.PATH || '').split(path.delimiter)) {
     const f = path.join(d || '.', bin);
@@ -264,22 +275,31 @@ const readUtf8 = (f) => new TextDecoder('utf-8', { fatal: true }).decode(fs.read
 
 // Codex: managed block at the end of $CODEX_HOME/config.toml (no TOML parser; foreign [otel] → skip unless --force).
 const codexHome = () => process.env.CODEX_HOME || path.join(HOME, '.codex');
-const CX_START = '# >>> tessera (agent-tiles): Codex telemetry >>>';
-const CX_END = '# <<< tessera (agent-tiles): Codex telemetry <<<';
+const CX_START = '# >>> tessera: Codex telemetry >>>';
+const CX_END = '# <<< tessera: Codex telemetry <<<';
+const CX_MARKERS = [[CX_START, CX_END], ['# >>> tessera (agent-tiles): Codex telemetry >>>', '# <<< tessera (agent-tiles): Codex telemetry <<<']]; // current, before the rename
 const CX_OFF = '# [tessera-disabled] '; // prefix for foreign [otel] lines commented out with --force (restored on uninstall)
 const codexBlock = () => `${CX_START}
 # Sends Codex logs (including prompts, tool results and responses) to the local tessera dashboard.
-# Remove with: node ~/.claude-agent-tiles/app/setup.js uninstall --codex
+# Remove with: node ~/.tessera/app/setup.js uninstall --codex
 [otel]
 exporter = { otlp-http = { endpoint = "http://127.0.0.1:${PORT}/v1/logs", protocol = "json" } }
 log_user_prompt = true
 log_agent_responses = true
 ${CX_END}
 `;
+function findCodexBlock(txt) { // → { i, end } of our block (current or old markers), end after its newline; null if none
+  for (const [start, stop] of CX_MARKERS) {
+    const i = txt.indexOf(start); if (i < 0) continue;
+    const j = txt.indexOf(stop, i); if (j < 0) continue;
+    let end = j + stop.length; if (txt[end] === '\n') end++;
+    return { i, end, old: start !== CX_START };
+  }
+  return null;
+}
 function stripCodexBlock(txt, sep) { // → text without our block (and the separator we added before it)
-  const i = txt.indexOf(CX_START); if (i < 0) return txt;
-  const j = txt.indexOf(CX_END, i); if (j < 0) return txt;
-  let end = j + CX_END.length; if (txt[end] === '\n') end++;
+  const b = findCodexBlock(txt); if (!b) return txt;
+  const { i, end } = b;
   let start = i;
   if (sep != null) { if (txt.slice(0, i).endsWith(sep)) start = i - sep.length; } else if (txt.slice(0, i).endsWith('\n\n')) start = i - 1;
   return txt.slice(0, start) + txt.slice(end);
@@ -446,9 +466,15 @@ async function sessionsSeen() { // { agent: lastSeen } from the running dashboar
 const ago = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 120 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
 
 // ---------------------------------------------------------------- Autostart per OS
+const UNIT = 'tessera.service';
 const plistPath = path.join(HOME, 'Library', 'LaunchAgents', LABEL + '.plist');
-const unitPath = path.join(HOME, '.config', 'systemd', 'user', 'claude-agent-tiles.service');
-const winStartup = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'claude-agent-tiles.vbs');
+const unitPath = path.join(HOME, '.config', 'systemd', 'user', UNIT);
+const winStartup = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'tessera.vbs');
+// Autostart entries before the rename (removed by install and uninstall)
+const OLD_UNIT = 'claude-agent-tiles.service';
+const oldPlistPath = path.join(HOME, 'Library', 'LaunchAgents', OLD_LABEL + '.plist');
+const oldUnitPath = path.join(HOME, '.config', 'systemd', 'user', OLD_UNIT);
+const oldWinStartup = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'claude-agent-tiles.vbs');
 const xml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 function installAutostart() {
@@ -476,7 +502,7 @@ function installAutostart() {
   if (process.platform === 'linux' && sh('systemctl', ['--user', '--version']) !== null) {
     fs.mkdirSync(path.dirname(unitPath), { recursive: true });
     fs.writeFileSync(unitPath, `[Unit]
-Description=tessera dashboard for Claude Code (agent-tiles)
+Description=tessera dashboard for coding agents
 
 [Service]
 ExecStart="${node}" "${server}"
@@ -490,8 +516,8 @@ StandardError=append:${LOG}
 WantedBy=default.target
 `);
     sh('systemctl', ['--user', 'daemon-reload']);
-    if (sh('systemctl', ['--user', 'enable', '--now', 'claude-agent-tiles.service']) !== null) {
-      sh('systemctl', ['--user', 'restart', 'claude-agent-tiles.service']);
+    if (sh('systemctl', ['--user', 'enable', '--now', UNIT]) !== null) {
+      sh('systemctl', ['--user', 'restart', UNIT]);
       say(`  Autostart: systemd --user (${unitPath})`);
       return true;
     }
@@ -506,16 +532,21 @@ WantedBy=default.target
   }
   return false;
 }
+function removeAutostartEntry(label, plist, unitName, unit, vbs) {
+  if (process.platform === 'darwin' && fs.existsSync(plist)) {
+    sh('launchctl', ['bootout', `gui/${process.getuid()}/${label}`]) ?? sh('launchctl', ['unload', '-w', plist]);
+    fs.rmSync(plist, { force: true }); say(`  launchd entry ${label} removed`);
+  }
+  if (process.platform === 'linux' && fs.existsSync(unit)) {
+    sh('systemctl', ['--user', 'disable', '--now', unitName]);
+    fs.rmSync(unit, { force: true }); sh('systemctl', ['--user', 'daemon-reload']); say(`  systemd service ${unitName} removed`);
+  }
+  if (process.platform === 'win32' && fs.existsSync(vbs)) { fs.rmSync(vbs, { force: true }); say(`  Startup entry ${path.basename(vbs)} removed`); }
+}
+const removeOldAutostart = () => removeAutostartEntry(OLD_LABEL, oldPlistPath, OLD_UNIT, oldUnitPath, oldWinStartup);
 function removeAutostart() {
-  if (process.platform === 'darwin' && fs.existsSync(plistPath)) {
-    sh('launchctl', ['bootout', `gui/${process.getuid()}/${LABEL}`]) ?? sh('launchctl', ['unload', '-w', plistPath]);
-    fs.rmSync(plistPath, { force: true }); say('  launchd entry removed');
-  }
-  if (process.platform === 'linux' && fs.existsSync(unitPath)) {
-    sh('systemctl', ['--user', 'disable', '--now', 'claude-agent-tiles.service']);
-    fs.rmSync(unitPath, { force: true }); sh('systemctl', ['--user', 'daemon-reload']); say('  systemd service removed');
-  }
-  if (process.platform === 'win32' && fs.existsSync(winStartup)) { fs.rmSync(winStartup, { force: true }); say('  Startup entry removed'); }
+  removeAutostartEntry(LABEL, plistPath, UNIT, unitPath, winStartup);
+  removeOldAutostart();
 }
 function startDetached() {
   fs.mkdirSync(BASE, { recursive: true });
@@ -534,24 +565,91 @@ async function healthy() {
   try { const r = await fetch(`http://127.0.0.1:${PORT}/health`, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; }
 }
 
+// ---------------------------------------------------------------- Move from ~/.claude-agent-tiles to ~/.tessera
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function listTree(d, rel = '') { // relative paths of all files below d (for verifying a copy)
+  const out = [];
+  for (const e of fs.readdirSync(path.join(d, rel), { withFileTypes: true })) {
+    const r = path.join(rel, e.name);
+    if (e.isDirectory()) out.push(...listTree(d, r)); else out.push(r);
+  }
+  return out.sort();
+}
+function moveDir(from, to) { // rename; across file systems (or on Windows with open files) copy, verify, then remove
+  try { fs.renameSync(from, to); return; } catch { /* fall back to copying */ }
+  try {
+    fs.cpSync(from, to, { recursive: true, preserveTimestamps: true });
+    const a = listTree(from), b = listTree(to);
+    if (a.length !== b.length || a.some((f, i) => f !== b[i])) throw new Error('copy is incomplete');
+  } catch (e) {
+    fs.rmSync(to, { recursive: true, force: true });
+    throw new Error(`could not move ${from} to ${to} (${e.message}) – nothing was changed`);
+  }
+  fs.rmSync(from, { recursive: true, force: true });
+}
+// Idempotent: moves the data dir once, and on every run replaces whatever still uses the old names
+// (autostart entry, status lines, shell block, Codex block).
+async function migrateDataDir() {
+  const both = lexists(NEW_BASE) && lexists(OLD_BASE) && !isLink(OLD_BASE);
+  if (both) say(`⚠ Both ${OLD_BASE} and ${NEW_BASE} exist. Nothing is moved; tessera uses ${NEW_BASE}. Remove the old dir by hand once you no longer need it.`);
+  if (notMigrated()) {
+    say(`0. Move ${OLD_BASE} to ${NEW_BASE}`);
+    removeOldAutostart(); stopDetached();
+    for (let i = 0; i < 12 && (await healthy()); i++) await sleep(250); // let the old server save its limits first
+    moveDir(OLD_BASE, NEW_BASE);
+    setBase(NEW_BASE);
+    try {
+      fs.symlinkSync(NEW_BASE, OLD_BASE, process.platform === 'win32' ? 'junction' : 'dir');
+      say(`  ${OLD_BASE} now links to ${NEW_BASE}, so running sessions and open shells keep working`);
+    } catch (e) { say(`  ⚠ Could not create the link ${OLD_BASE} (${e.message}). Restart running Claude sessions and open a new terminal.`); }
+  } else removeOldAutostart();
+  const st = loadState();
+  // Status lines that still call the old path
+  const dirs = new Set([...Object.keys(st.dirs || {}), ...registry().map((r) => path.resolve(r.dir))]);
+  for (const d of dirs) {
+    let settings; try { settings = readSettings(d); } catch { continue; }
+    const sl = settings.statusLine;
+    if (!isOurStatusLine(sl) || !sl.command.includes(OLD_BASE)) continue;
+    settings.statusLine = { ...sl, command: sl.command.split(OLD_BASE).join(NEW_BASE) };
+    writeSettings(d, settings);
+    say(`  Status line in ${d} points to ${NEW_BASE}`);
+  }
+  // Shell block with the old markers or path
+  for (const f of new Set([...(st.rcFiles || []), ...rcFiles()])) {
+    if (!fs.existsSync(f)) continue;
+    const txt = fs.readFileSync(f, 'utf8');
+    if (hasOldRcBlock(txt)) { writeRcBlock(f, txt); say(`  Shell function in ${f} updated`); }
+  }
+  // Codex block with the old markers
+  const cf = st.agents?.codex?.file || codex.file();
+  if (fs.existsSync(cf)) {
+    let txt; try { txt = readUtf8(cf); } catch { txt = null; }
+    const b = txt && findCodexBlock(txt);
+    if (b && b.old) { backup(cf); fs.writeFileSync(cf, txt.slice(0, b.i) + codexBlock() + txt.slice(b.end)); say(`  Codex block in ${cf} updated`); }
+  }
+}
+
 // ---------------------------------------------------------------- Commands
 async function install() {
   if (Number(process.versions.node.split('.')[0]) < 18) die(`Node ${process.versions.node} is too old – version 18 or newer is required.`);
-  const st = loadState();
   const shellVars = Object.keys(process.env).filter((k) => k.startsWith('OTEL_EXPORTER_OTLP') || k === 'CLAUDE_CODE_ENABLE_TELEMETRY');
   if (shellVars.length) say(`⚠ Your shell sets: ${shellVars.join(', ')} – these may override the values in settings.json.`);
   const managed = ['/Library/Application Support/ClaudeCode/managed-settings.json', '/etc/claude-code/managed-settings.json', 'C:\\Program Files\\ClaudeCode\\managed-settings.json'].find((p) => fs.existsSync(p));
   if (managed) say(`⚠ Managed settings exist (${managed}). If they configure telemetry, they take precedence.`);
+  await migrateDataDir();
+  const st = loadState();
 
   say('1. Dashboard to ' + APP);
   fs.mkdirSync(path.join(APP, 'public'), { recursive: true });
+  // Compare real paths: setup may run from the old app dir, which after the move is reached through the link
+  const same = (a, b) => { try { return fs.realpathSync(a) === fs.realpathSync(b); } catch { return sameDir(a, b); } };
   for (const f of ['server.js', 'statusline.js', 'setup.js', 'public/index.html']) {
     const src = path.join(__dirname, f), dst = path.join(APP, f);
-    if (!sameDir(src, dst)) fs.copyFileSync(src, dst);
+    if (!same(src, dst)) fs.copyFileSync(src, dst);
   }
   for (const d of ['adapters', 'lib']) { // source adapters and their helpers (whole folders, replaced on every install)
     const src = path.join(__dirname, d), dst = path.join(APP, d);
-    if (sameDir(src, dst)) continue;
+    if (same(src, dst)) continue;
     fs.rmSync(dst, { recursive: true, force: true });
     if (fs.existsSync(src)) fs.cpSync(src, dst, { recursive: true });
   }
@@ -605,13 +703,15 @@ async function uninstall() {
   if (others.length) { say('4. Other agents'); unconfigureAgents(st, others); }
   fs.rmSync(APP, { recursive: true, force: true });
   for (const f of [STATE, ACCOUNTS, ACTIVE]) fs.rmSync(f, { force: true });
+  if (isLink(OLD_BASE)) { fs.rmSync(OLD_BASE, { force: true }); say(`  Link ${OLD_BASE} removed`); }
   say('\n✓ Removed. The account dirs themselves (with their logins) are kept. Open a new terminal so "claude" starts normally again.');
 }
 
 async function status() {
   const st = loadState();
   say(`Dashboard:   ${(await healthy()) ? 'running – http://localhost:' + PORT : 'not running'}`);
-  say(`Autostart:   ${fs.existsSync(plistPath) ? 'launchd' : fs.existsSync(unitPath) ? 'systemd --user' : fs.existsSync(winStartup) ? 'Windows Startup' : 'none'}`);
+  say(`Data dir:    ${BASE}${BASE === OLD_BASE ? ' (old name – node setup.js install moves it to ' + NEW_BASE + ')' : isLink(OLD_BASE) ? ' (' + OLD_BASE + ' links here)' : ''}`);
+  say(`Autostart:   ${fs.existsSync(plistPath) ? 'launchd' : fs.existsSync(unitPath) ? 'systemd --user' : fs.existsSync(winStartup) ? 'Windows Startup' : fs.existsSync(oldPlistPath) || fs.existsSync(oldUnitPath) || fs.existsSync(oldWinStartup) ? 'old entry (claude-agent-tiles) – run install again' : 'none'}`);
   say(`Shell:       ${(st.rcFiles || []).filter((f) => fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes(RC_START)).join(', ') || 'no function installed'}`);
   say('Accounts:');
   const claudeOk = claude.status();

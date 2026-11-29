@@ -1,5 +1,5 @@
 // Test harness: starts an isolated tessera server (temp HOME, own port, no polling) from a temp copy of the app,
-// so tests can choose which adapters are loaded and never touch the real ~/.claude-agent-tiles.
+// so tests can choose which adapters are loaded and never touch the real ~/.tessera.
 //
 //   const srv = await startServer({ adapters: ['codex'] });              // real adapters from adapters/
 //   const srv = await startServer({ adapterSources: { 'x.js': code } }); // inline test adapters

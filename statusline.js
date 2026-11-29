@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Status line forwarder for agent-tiles.
+// Status line forwarder for tessera.
 // Claude Code runs this as its statusLine command and passes session data as JSON on stdin –
 // including the official usage limits (rate_limits.five_hour / seven_day). This script
 //   1. sends the JSON to the local dashboard (without waiting if it isn't running),
@@ -12,7 +12,8 @@ const os = require('os');
 const http = require('http');
 const { spawn } = require('child_process');
 
-const BASE = path.join(os.homedir(), '.claude-agent-tiles');
+// ~/.tessera; an install from before the rename that setup has not moved yet still uses ~/.claude-agent-tiles
+const BASE = [path.join(os.homedir(), '.tessera'), path.join(os.homedir(), '.claude-agent-tiles')].find((d) => fs.existsSync(d)) || path.join(os.homedir(), '.tessera');
 let cfg = {};
 try { cfg = JSON.parse(fs.readFileSync(path.join(BASE, 'installed.json'), 'utf8')); } catch { /* defaults */ }
 const PORT = Number(cfg.port || process.env.AGENT_TILES_PORT || 4318);

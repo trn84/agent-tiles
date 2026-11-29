@@ -1,7 +1,7 @@
 {
   "name": "agent-tiles",
   "version": "0.1.0",
-  "description": "Live dashboard for Claude Code: every session, subagent and workflow agent as a tile, grouped by project, with usage limits and account switching.",
+  "description": "Live dashboard for coding agents (Claude Code, Codex, opencode, pi): every session, subagent and workflow agent as a tile, grouped by project, with usage limits and account switching.",
   "private": true,
   "main": "server.js",
   "scripts": {
@@ -18,6 +18,10 @@
   },
   "keywords": [
     "claude-code",
+    "codex",
+    "opencode",
+    "pi",
+    "coding-agents",
     "opentelemetry",
     "dashboard",
     "subagents",

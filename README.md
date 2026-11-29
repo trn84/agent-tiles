@@ -4,17 +4,17 @@
 
 <h1 align="center">tessera</h1>
 
-<p align="center"><b>Every Claude Code agent, one stone in a live mosaic.</b></p>
+<p align="center"><b>Every coding agent, one stone in a live mosaic.</b></p>
 
 <p align="center"><a href="https://www.buymeacoffee.com/trn84"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=flat&logo=buy-me-a-coffee&logoColor=black" alt="Buy me a coffee"></a></p>
 
-A local live dashboard for [Claude Code](https://code.claude.com). It shows every running session, every subagent and every agent of an ultracode workflow as a tile, grouped by project, along with your usage limits and accounts.
+A local live dashboard for coding agents: [Claude Code](https://code.claude.com), Codex, opencode and pi. It shows every running session, every subagent and every agent of a Claude Code workflow (`ultracode`) as a tile, grouped by project, along with the usage limits of Claude Code and Codex and your Claude Code accounts. Claude Code is set up by default; the other agents are opt-in (see [Other agents](#other-agents-codex-opencode-pi)).
 
-*Tessera* is Latin for a single stone of a mosaic. The project used to be called *agent-tiles*, and its folders, service and settings still use that name.
+*Tessera* is Latin for a single stone of a mosaic. The project used to be called *agent-tiles*; the repository still has that name. Installs from before the rename are moved to the new names by `node setup.js install` (see [Upgrading from agent-tiles](#upgrading-from-agent-tiles)).
 
 ![tessera dashboard: three projects side by side, subagents at work and finishing with their results](docs/dashboard.gif)
 
-> Unofficial community project, not affiliated with or endorsed by Anthropic.
+> Unofficial community project, not affiliated with or endorsed by Anthropic, OpenAI or the makers of opencode and pi.
 
 ## Features
 
@@ -46,7 +46,7 @@ node setup.js install
 Then open **http://localhost:4318**.
 
 `setup.js install`:
-1. copies the app to `~/.claude-agent-tiles/app`
+1. copies the app to `~/.tessera/app`
 2. finds your Claude Code config dirs (`~/.claude` and every `~/.claude-*`) and configures each one. It adds the telemetry variables and a status line forwarder to its `settings.json`, after making a backup.
 3. adds a small `claude` shell function to `~/.zshrc` / `~/.bashrc`, which makes account switching work
 4. registers a background service with autostart (launchd on macOS, systemd on Linux, the Startup folder on Windows) and starts it
@@ -70,15 +70,26 @@ Other agents are opt-in: a plain `install` changes Claude Code's config dirs onl
 
 | Option | install changes | uninstall removes |
 |---|---|---|
-| `--codex` | appends a block marked `# >>> tessera (agent-tiles): Codex telemetry >>>` with an `[otel]` table to `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) | only that block; the rest of the file stays byte for byte |
+| `--codex` | appends a block marked `# >>> tessera: Codex telemetry >>>` with an `[otel]` table to `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) | only that block; the rest of the file stays byte for byte |
 | `--opencode` | sets `env.OTEL_EXPORTER_OTLP_ENDPOINT` in opencode's service config `~/.config/opencode/service.json` (or `$XDG_CONFIG_HOME/opencode`, `$OPENCODE_CONFIG_DIR`); other keys, such as the service password, are kept, and `opencode.json`/`opencode.jsonc` are not touched | the original file (restored from the backup if you haven't changed it since, otherwise only that key is reset to its previous value) |
-| `--pi` | nothing; it is recorded as enabled in `~/.claude-agent-tiles/installed.json` | that record |
+| `--pi` | nothing; it is recorded as enabled in `~/.tessera/installed.json` | that record |
 
-Every changed file is backed up first as `<file>.bak-agent-tiles-<time>`; backups are kept after uninstall. What was added is recorded per agent in `~/.claude-agent-tiles/installed.json`. `uninstall` without an agent option removes everything, for every agent. An agent that is not installed is reported as not found and skipped. If a file can't be read or parsed (for Codex, setup asks the installed `codex` to load it, via `codex features list` on a temporary copy), it is left unchanged and the other agents are still configured. `node setup.js status` lists every agent as not found, installed but not configured, or configured, and, when the dashboard is running, when it last saw a session of that agent.
+Every changed file is backed up first as `<file>.bak-tessera-<time>` (`.bak-agent-tiles-<time>` before the rename); backups are kept after uninstall. What was added is recorded per agent in `~/.tessera/installed.json`. `uninstall` without an agent option removes everything, for every agent. An agent that is not installed is reported as not found and skipped. If a file can't be read or parsed (for Codex, setup asks the installed `codex` to load it, via `codex features list` on a temporary copy), it is left unchanged and the other agents are still configured. `node setup.js status` lists every agent as not found, installed but not configured, or configured, and, when the dashboard is running, when it last saw a session of that agent.
 
 If a config dir already contains telemetry settings (for example because your company collects them centrally), that dir is skipped. Use `--force` to overwrite them, though you usually don't want that. The same applies to other agents: an existing `[otel]` table in Codex's `config.toml`, or an existing `OTEL_EXPORTER_OTLP_ENDPOINT` in opencode's service config, is left alone with a warning. With `--force`, setup comments out the existing `[otel]` tables (lines prefixed with `# [tessera-disabled] `, restored on uninstall) or replaces the opencode value (restored on uninstall). Codex `otel` keys outside an `[otel]` table are never changed, even with `--force`; remove them by hand.
 
 Try it without real sessions: run `npm run demo:server`, then `npm run demo`. The demo replays three made-up projects: a 13-agent Claude workflow, one with Claude Code, Codex, opencode and pi side by side, and a Claude training run in the background. `demo:server` points the Codex and pi session folders into the demo dir, so your real sessions are neither shown nor touched. (Plain `node server.js` works too, but then the demo's Codex and pi sessions don't appear.) If your installed dashboard already uses port 4318, set another port for both commands, e.g. `PORT=4400 npm run demo:server` and `PORT=4400 npm run demo`.
+
+## Upgrading from agent-tiles
+
+Before the rename, tessera kept its files in `~/.claude-agent-tiles` and ran as the service `claude-agent-tiles` (`dev.claude-agent-tiles` on macOS). Running `node setup.js install` once from an updated checkout moves everything to the new names:
+
+- the data dir moves to `~/.tessera`, with accounts, the active account and saved limits;
+- the old autostart entry is replaced by `tessera.service` (systemd), `dev.tessera` (launchd) or `tessera.vbs` (Windows Startup folder);
+- status lines, the `claude` shell function and the Codex block point to the new path;
+- `~/.claude-agent-tiles` becomes a link to `~/.tessera`, so running Claude sessions and open terminals keep working until you restart them. `uninstall` removes the link.
+
+Running install again changes nothing more. If both `~/.claude-agent-tiles` (a real dir, not the link) and `~/.tessera` exist, setup moves nothing, warns, and uses `~/.tessera`. Until you run install, the dashboard and the status line keep reading the old dir.
 
 ## Multiple accounts
 
@@ -95,7 +106,7 @@ Run it once in a terminal and log in with that account in the browser. You can a
 
 ![A project tab with a subagent waiting for a background task, clearing finished tiles, then the account menu](docs/accounts.gif)
 
-**Switch:** in the account menu, click **Activate** on an account. The choice is stored in `~/.claude-agent-tiles/active`, and the `claude` shell function reads it on every start. This means:
+**Switch:** in the account menu, click **Activate** on an account. The choice is stored in `~/.tessera/active`, and the `claude` shell function reads it on every start. This means:
 - Every **newly started** `claude` in any terminal uses that account.
 - **Running sessions keep their account.** You can't switch the account of a running session.
 - An explicitly set `CLAUDE_CONFIG_DIR` (for example from your own aliases) takes precedence.
@@ -116,7 +127,7 @@ Claude Code exposes the 5-hour and weekly limits in one official place: the JSON
 
 Limitations:
 - **Terminal only:** limits (or the spend budget on Team/Enterprise) only arrive from terminal sessions. The desktop app and the VS Code extension don't run a status line.
-- **Stale values:** an account's limits update only while one of its terminal sessions receives responses. Otherwise you see the last known value with its time, marked stale after 15 minutes. The last known values are kept in `~/.claude-agent-tiles/limits.json`, so they survive a restart or reboot.
+- **Stale values:** an account's limits update only while one of its terminal sessions receives responses. Otherwise you see the last known value with its time, marked stale after 15 minutes. The last known values are kept in `~/.tessera/limits.json`, so they survive a restart or reboot.
 - **Account fields unverified:** account details come from `claude auth status --json`, whose field names (email, organization, plan) aren't documented. If a field is missing, the dashboard shows less but keeps working.
 
 ## How it works
@@ -246,9 +257,11 @@ Server environment variables: `PORT`, `HOST`, `CLAUDE_BIN` (path to `claude`), `
 
 - Telemetry format, session files and project detection with Claude Code 2.1.332
 - Demo with two projects in parallel, including truncated inline request bodies
+- Moving an install from `~/.claude-agent-tiles` to `~/.tessera` on a temporary `HOME` on Linux (`npm test`): data kept, link, status line, shell block, Codex block, second run, both dirs present, uninstall
+- Moving a real install on Linux: three Claude accounts and a running systemd service
 - `setup.js` on Linux with four account dirs: install, status, use, uninstall, conflict detection, status line with and without an existing one, the shell function in bash, and adding and switching accounts from the dashboard
 
-**Not tested yet:** a real ultracode run, the shell function in zsh, launchd (macOS) and Windows. If something is missing, `curl localhost:4318/api/state` helps to see what arrives.
+**Not tested yet:** a real ultracode run, the shell function in zsh, launchd (macOS) and Windows (including the junction at the old path after the move). If something is missing, `curl localhost:4318/api/state` helps to see what arrives.
 
 ## License
 

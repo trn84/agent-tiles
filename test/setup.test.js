@@ -21,9 +21,9 @@ async function sandbox(t, { pathOnlyNode = false } = {}) {
   const p = (...x) => path.join(home, ...x);
   const write = (f, c, mode) => { fs.mkdirSync(path.dirname(p(f)), { recursive: true }); fs.writeFileSync(p(f), c, mode ? { mode } : undefined); };
   const read = (f) => fs.readFileSync(p(f), 'utf8');
-  const state = () => JSON.parse(read('.claude-agent-tiles/installed.json'));
+  const state = () => JSON.parse(read('.tessera/installed.json'));
   t.after(() => {
-    const pid = p('.claude-agent-tiles', 'server.pid'); // install starts a detached dashboard on the test port
+    const pid = p('.tessera', 'server.pid'); // install starts a detached dashboard on the test port
     if (fs.existsSync(pid)) { try { process.kill(Number(fs.readFileSync(pid, 'utf8'))); } catch { /* gone */ } }
     fs.rmSync(home, { recursive: true, force: true });
   });
@@ -31,7 +31,7 @@ async function sandbox(t, { pathOnlyNode = false } = {}) {
   return { home, port, env, run, p, write, read, state };
 }
 const INSTALL = ['install', '--no-autostart', '--no-shell'];
-const backups = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.includes('.bak-agent-tiles-')) : []);
+const backups = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.includes('.bak-tessera-')) : []);
 
 test('default install touches no non-Claude file', async (t) => {
   const s = await sandbox(t);
@@ -64,7 +64,7 @@ test('codex: fresh config is created, validated and removed again', async (t) =>
   const u = s.run('uninstall', '--codex');
   assert.strictEqual(u.code, 0, u.out);
   assert.ok(!fs.existsSync(s.p('.codex/config.toml')), u.out);
-  assert.ok(fs.existsSync(s.p('.claude-agent-tiles/installed.json')), 'uninstall --codex keeps the rest');
+  assert.ok(fs.existsSync(s.p('.tessera/installed.json')), 'uninstall --codex keeps the rest');
 });
 
 for (const trailing of ['\n', '']) {
@@ -235,5 +235,94 @@ test('full uninstall removes what setup added for every agent', async (t) => {
   assert.strictEqual(r.code, 0, r.out);
   assert.strictEqual(s.read('.codex/config.toml'), toml);
   assert.ok(!fs.existsSync(s.p('.config/opencode/service.json')));
-  assert.ok(!fs.existsSync(s.p('.claude-agent-tiles/installed.json')));
+  assert.ok(!fs.existsSync(s.p('.tessera/installed.json')));
+});
+
+// ---------------------------------------------------------------- Move from ~/.claude-agent-tiles to ~/.tessera
+// An install as the version before the rename left it. No autostart entry and no server.pid: the migration would
+// otherwise stop real services (systemctl --user) or processes.
+function oldInstall(s) {
+  const old = (...x) => s.p('.claude-agent-tiles', ...x);
+  const sl = { type: 'command', command: `"${process.execPath}" "${old('app', 'statusline.js')}"` };
+  s.write('.claude/settings.json', JSON.stringify({ env: { OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${s.port}` }, statusLine: sl }, null, 2) + '\n');
+  s.write('.claude-agent-tiles/installed.json', JSON.stringify({
+    dirs: { [s.p('.claude')]: { keys: ['OTEL_EXPORTER_OTLP_ENDPOINT'], origStatusLine: null, statusLine: true } },
+    agents: { codex: { file: s.p('.codex/config.toml'), sep: '\n', disabled: false, created: false, backup: null } },
+    rcFiles: [s.p('.bashrc')], port: String(s.port) }, null, 2));
+  s.write('.claude-agent-tiles/accounts.json', JSON.stringify([{ dir: s.p('.claude'), label: 'Max' }]));
+  s.write('.claude-agent-tiles/active', s.p('.claude') + '\n');
+  s.write('.claude-agent-tiles/limits.json', '{"x":{"at":1}}');
+  s.write('.claude-agent-tiles/app/statusline.js', '// old copy\n');
+  s.write('.bashrc', 'export A=1\n\n# >>> agent-tiles: account switching >>>\nfunction claude {\n  head -n1 "$HOME/.claude-agent-tiles/active"\n}\n# <<< agent-tiles <<<\n');
+  s.write('.codex/config.toml', 'model = "o3"\n\n# >>> tessera (agent-tiles): Codex telemetry >>>\n# Remove with: node ~/.claude-agent-tiles/app/setup.js uninstall --codex\n[otel]\nlog_user_prompt = true\n# <<< tessera (agent-tiles): Codex telemetry <<<\n');
+}
+
+test('migration: install moves the old data dir, links it and updates every reference', async (t) => {
+  const s = await sandbox(t);
+  oldInstall(s);
+  const st = s.run('status');
+  assert.match(st.out, /Data dir:\s+\S*\.claude-agent-tiles \(old name/);
+  const r = s.run(...INSTALL);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /0\. Move /);
+  // data kept
+  assert.deepStrictEqual(JSON.parse(s.read('.tessera/accounts.json')), [{ dir: s.p('.claude'), label: 'Max' }]);
+  assert.strictEqual(s.read('.tessera/active'), s.p('.claude') + '\n');
+  assert.strictEqual(s.read('.tessera/limits.json'), '{"x":{"at":1}}');
+  assert.strictEqual(s.state().agents.codex.file, s.p('.codex/config.toml'));
+  // link at the old path
+  assert.ok(fs.lstatSync(s.p('.claude-agent-tiles')).isSymbolicLink());
+  assert.strictEqual(fs.realpathSync(s.p('.claude-agent-tiles')), fs.realpathSync(s.p('.tessera')));
+  assert.ok(fs.existsSync(s.p('.claude-agent-tiles/app/statusline.js')), 'old status line path still resolves');
+  // status line, shell block, Codex block
+  const settings = JSON.parse(s.read('.claude/settings.json'));
+  assert.ok(settings.statusLine.command.includes(s.p('.tessera', 'app', 'statusline.js')), settings.statusLine.command);
+  const rc = s.read('.bashrc');
+  assert.match(rc, /^export A=1\n/);
+  assert.match(rc, /# >>> tessera: account switching >>>/); assert.match(rc, /\$HOME\/\.tessera\/active/);
+  assert.doesNotMatch(rc, /agent-tiles/);
+  const toml = s.read('.codex/config.toml');
+  assert.match(toml, /^model = "o3"\n\n# >>> tessera: Codex telemetry >>>\n/); assert.match(toml, /# <<< tessera: Codex telemetry <<<\n$/);
+  assert.doesNotMatch(toml, /agent-tiles/);
+  assert.match(s.run('status').out, /Data dir:\s+\S*\.tessera \(\S*\.claude-agent-tiles links here\)/);
+
+  // a second install changes nothing because of the migration
+  const before = ['.bashrc', '.codex/config.toml', '.claude/settings.json'].map((f) => s.read(f));
+  const r2 = s.run(...INSTALL);
+  assert.strictEqual(r2.code, 0, r2.out);
+  assert.doesNotMatch(r2.out, /0\. Move |updated|points to/);
+  assert.deepStrictEqual(['.bashrc', '.codex/config.toml'].map((f) => s.read(f)), before.slice(0, 2));
+  assert.strictEqual(JSON.parse(s.read('.claude/settings.json')).statusLine.command, JSON.parse(before[2]).statusLine.command);
+
+  // uninstall removes old and new names
+  const u = s.run('uninstall');
+  assert.strictEqual(u.code, 0, u.out);
+  assert.ok(!fs.existsSync(s.p('.claude-agent-tiles')) && !isLinkSync(s.p('.claude-agent-tiles')), 'link removed');
+  assert.doesNotMatch(s.read('.bashrc'), /tessera|agent-tiles/);
+  assert.strictEqual(s.read('.codex/config.toml'), 'model = "o3"\n');
+  assert.strictEqual(JSON.parse(s.read('.claude/settings.json')).statusLine, undefined);
+});
+function isLinkSync(p) { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } }
+
+test('migration: both dirs present – nothing is moved, the new dir is used', async (t) => {
+  const s = await sandbox(t);
+  oldInstall(s);
+  s.write('.tessera/accounts.json', '[]');
+  const r = s.run(...INSTALL);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /Both \S+\.claude-agent-tiles and \S+\.tessera exist/);
+  assert.ok(!isLinkSync(s.p('.claude-agent-tiles')) && fs.existsSync(s.p('.claude-agent-tiles/accounts.json')), 'old dir untouched');
+  assert.ok(fs.existsSync(s.p('.tessera/installed.json')), 'install used the new dir');
+});
+
+test('migration: the dashboard reads the old dir until it is moved', async (t) => {
+  const { startServer } = require('./helpers');
+  const srv = await startServer({ prepare: (home) => {
+    fs.mkdirSync(path.join(home, '.claude-agent-tiles'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude-agent-tiles', 'accounts.json'), JSON.stringify([{ dir: path.join(home, '.claude'), label: 'From old dir' }]));
+  } });
+  t.after(() => srv.stop());
+  const st = await srv.state();
+  assert.ok(st.accounts.some((a) => a.label === 'From old dir'), JSON.stringify(st.accounts));
+  assert.ok(!st.accounts.some((a) => ['.claude-agent-tiles', '.tessera'].includes(path.basename(a.dir))), 'own data dir is not an account');
 });

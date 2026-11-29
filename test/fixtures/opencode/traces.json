@@ -1,0 +1,650 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "@effect/opentelemetry"
+      }
+     },
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "nodejs"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "4.1.0"
+      }
+     },
+     {
+      "key": "deployment.environment.name",
+      "value": {
+       "stringValue": "latest"
+      }
+     },
+     {
+      "key": "opencode.client",
+      "value": {
+       "stringValue": "cli"
+      }
+     },
+     {
+      "key": "opencode.run",
+      "value": {
+       "stringValue": "f1x7u4e0"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "f1x7u4e0"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "opencode"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "2.4.2"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "effect"
+     },
+     "spans": [
+      {
+       "traceId": "11111111111111111111111111111111",
+       "spanId": "1000000000000001",
+       "parentSpanId": "1000000000000000",
+       "name": "LocationWatcher.target",
+       "kind": 1,
+       "startTimeUnixNano": "1795894250000000000",
+       "endTimeUnixNano": "1795894250001000000",
+       "attributes": [
+        {
+         "key": "directory",
+         "value": {
+          "stringValue": "__REPO__"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "events": [],
+       "links": [],
+       "droppedAttributesCount": 0
+      },
+      {
+       "traceId": "11111111111111111111111111111111",
+       "spanId": "1000000000000000",
+       "name": "GET",
+       "kind": 2,
+       "startTimeUnixNano": "1795894250000000000",
+       "endTimeUnixNano": "1795894250002000000",
+       "attributes": [
+        {
+         "key": "http.route",
+         "value": {
+          "stringValue": "/api/location"
+         }
+        },
+        {
+         "key": "http.request.method",
+         "value": {
+          "stringValue": "GET"
+         }
+        },
+        {
+         "key": "url.path",
+         "value": {
+          "stringValue": "/api/location"
+         }
+        },
+        {
+         "key": "url.query",
+         "value": {
+          "stringValue": "location%5Bdirectory%5D=__REPO_ENC__"
+         }
+        },
+        {
+         "key": "http.response.status_code",
+         "value": {
+          "intValue": "200"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "events": [],
+       "links": [],
+       "droppedAttributesCount": 0
+      },
+      {
+       "traceId": "22222222222222222222222222222222",
+       "spanId": "2000000000000001",
+       "parentSpanId": "2000000000000010",
+       "name": "KV.get",
+       "kind": 1,
+       "startTimeUnixNano": "1795894250100000000",
+       "endTimeUnixNano": "1795894250101000000",
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ses_fixtureAAAAAAAAAAAAAAAAAA"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "events": [],
+       "links": [],
+       "droppedAttributesCount": 0
+      },
+      {
+       "traceId": "22222222222222222222222222222222",
+       "spanId": "2000000000000002",
+       "parentSpanId": "2000000000000020",
+       "name": "ReadTool.read",
+       "kind": 1,
+       "startTimeUnixNano": "1795894250200000000",
+       "endTimeUnixNano": "1795894250204000000",
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ses_fixtureAAAAAAAAAAAAAAAAAA"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "events": [],
+       "links": [],
+       "droppedAttributesCount": 0
+      },
+      {
+       "traceId": "22222222222222222222222222222222",
+       "spanId": "2000000000000020",
+       "parentSpanId": "2000000000000010",
+       "name": "Tool.execute",
+       "kind": 1,
+       "startTimeUnixNano": "1795894250200000000",
+       "endTimeUnixNano": "1795894250205000000",
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ses_fixtureAAAAAAAAAAAAAAAAAA"
+         }
+        },
+        {
+         "key": "gen_ai.tool.name",
+         "value": {
+          "stringValue": "read"
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.id",
+         "value": {
+          "stringValue": "call-fixture-a1"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "build"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "events": [],
+       "links": [],
+       "droppedAttributesCount": 0
+      },
+      {
+       "traceId": "22222222222222222222222222222222",
+       "spanId": "2000000000000031",
+       "parentSpanId": "2000000000000030",
+       "name": "Shell.execute",
+       "kind": 1,
+       "startTimeUnixNano": "1795894250300000000",
+       "endTimeUnixNano": "1795894250780000000",
+       "attributes": [
+        {
+         "key": "opencode.shell.id",
+         "value": {
+          "stringValue": "sh_fixture000001"
+         }
+        },
+        {
+         "key": "opencode.shell.command",
+         "value": {
+          "stringValue": "ls -la"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ses_fixtureAAAAAAAAAAAAAAAAAA"
+         }
+        },
+        {
+         "key": "opencode.shell.status",
+         "value": {
+          "stringValue": "exited"
+         }
+        },
+        {
+         "key": "process.exit.code",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "events": [],
+       "links": [],
+       "droppedAttributesCount": 0
+      },
+      {
+       "traceId": "22222222222222222222222222222222",
+       "spanId": "2000000000000030",
+       "parentSpanId": "2000000000000010",
+       "name": "Tool.execute",
+       "kind": 1,
+       "startTimeUnixNano": "1795894250300000000",
+       "endTimeUnixNano": "1795894250800000000",
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ses_fixtureAAAAAAAAAAAAAAAAAA"
+         }
+        },
+        {
+         "key": "gen_ai.tool.name",
+         "value": {
+          "stringValue": "bash"
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.id",
+         "value": {
+          "stringValue": "call-fixture-a2"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "build"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "events": [],
+       "links": [],
+       "droppedAttributesCount": 0
+      },
+      {
+       "traceId": "22222222222222222222222222222222",
+       "spanId": "2000000000000040",
+       "parentSpanId": "2000000000000010",
+       "name": "Tool.execute",
+       "kind": 1,
+       "startTimeUnixNano": "1795894250900000000",
+       "endTimeUnixNano": "1795894250903000000",
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ses_fixtureAAAAAAAAAAAAAAAAAA"
+         }
+        },
+        {
+         "key": "gen_ai.tool.name",
+         "value": {
+          "stringValue": "read"
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.id",
+         "value": {
+          "stringValue": "call-fixture-a3"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "build"
+         }
+        }
+       ],
+       "status": {
+        "code": 2,
+        "message": "File not found: missing.txt"
+       },
+       "events": [
+        {
+         "timeUnixNano": "1795894250903000000",
+         "name": "exception",
+         "attributes": [
+          {
+           "key": "exception.type",
+           "value": {
+            "stringValue": "Tool.Error"
+           }
+          },
+          {
+           "key": "exception.message",
+           "value": {
+            "stringValue": "File not found: missing.txt"
+           }
+          }
+         ]
+        }
+       ],
+       "links": [],
+       "droppedAttributesCount": 0
+      },
+      {
+       "traceId": "22222222222222222222222222222222",
+       "spanId": "2000000000000010",
+       "parentSpanId": "2000000000000000",
+       "name": "SessionStep.attempt",
+       "kind": 1,
+       "startTimeUnixNano": "1795894250050000000",
+       "endTimeUnixNano": "1795894251000000000",
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ses_fixtureAAAAAAAAAAAAAAAAAA"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "fixture"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "fixture-model"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "build"
+         }
+        },
+        {
+         "key": "opencode.llm.first_output_ms",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "tool-calls"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "1000"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "50"
+         }
+        },
+        {
+         "key": "gen_ai.usage.cache_read.input_tokens",
+         "value": {
+          "intValue": "200"
+         }
+        },
+        {
+         "key": "opencode.usage.cost_usd",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "events": [],
+       "links": [],
+       "droppedAttributesCount": 0
+      },
+      {
+       "traceId": "22222222222222222222222222222222",
+       "spanId": "2000000000000050",
+       "parentSpanId": "2000000000000000",
+       "name": "SessionStep.attempt",
+       "kind": 1,
+       "startTimeUnixNano": "1795894251100000000",
+       "endTimeUnixNano": "1795894251500000000",
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ses_fixtureAAAAAAAAAAAAAAAAAA"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "fixture"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "fixture-model"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "build"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "1200"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "gen_ai.usage.cache_read.input_tokens",
+         "value": {
+          "intValue": "1000"
+         }
+        },
+        {
+         "key": "opencode.usage.cost_usd",
+         "value": {
+          "doubleValue": 0.0012
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "events": [],
+       "links": [],
+       "droppedAttributesCount": 0
+      },
+      {
+       "traceId": "33333333333333333333333333333333",
+       "spanId": "3000000000000020",
+       "parentSpanId": "3000000000000010",
+       "name": "Tool.execute",
+       "kind": 1,
+       "startTimeUnixNano": "1795894252000000000",
+       "endTimeUnixNano": "1795894252010000000",
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ses_fixtureBBBBBBBBBBBBBBBBBB"
+         }
+        },
+        {
+         "key": "gen_ai.tool.name",
+         "value": {
+          "stringValue": "glob"
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.id",
+         "value": {
+          "stringValue": "call-fixture-b1"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "general"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "events": [],
+       "links": [],
+       "droppedAttributesCount": 0
+      },
+      {
+       "traceId": "33333333333333333333333333333333",
+       "spanId": "3000000000000010",
+       "name": "SessionStep.attempt",
+       "kind": 1,
+       "startTimeUnixNano": "1795894251900000000",
+       "endTimeUnixNano": "1795894252300000000",
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ses_fixtureBBBBBBBBBBBBBBBBBB"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "fixture"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "fixture-model"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "general"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "500"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "10"
+         }
+        },
+        {
+         "key": "opencode.usage.cost_usd",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "events": [],
+       "links": [],
+       "droppedAttributesCount": 0
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

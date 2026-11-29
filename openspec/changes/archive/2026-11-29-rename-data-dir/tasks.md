@@ -2,8 +2,8 @@
 
 ## 1. New names (fresh install)
 
-- [x] 1.1 Resolve the data dir in one helper per entry point (`setup.js`, `server.js`, `statusline.js`): `~/.tessera`, else `~/.claude-agent-tiles` if it exists, else `~/.tessera`; use it for `BASE` and `BODIES_DIR`; verify with unit tests for all three cases on a temp `HOME`. *setup.js and server.js are covered; the statusline.js fallback is not.*
-- [ ] 1.2 Rename the autostart entries (`dev.tessera`, `tessera.service`, `tessera.vbs`) and the unit description; verify the generated unit and plist text in a test. *Done: names renamed. Open: the generated unit and plist text are not covered by a test yet.*
+- [x] 1.1 Resolve the data dir in one helper per entry point (`setup.js`, `server.js`, `statusline.js`): `~/.tessera`, else `~/.claude-agent-tiles` if it exists, else `~/.tessera`; use it for `BASE` and `BODIES_DIR`; verify with unit tests for all three cases on a temp `HOME`. *Covered for setup.js, server.js and statusline.js (test/statusline.test.js).*
+- [x] 1.2 Rename the autostart entries (`dev.tessera`, `tessera.service`, `tessera.vbs`) and the unit description; verify the generated unit and plist text in a test. *Checked through `setup.js print-autostart` in test/setup.test.js.*
 - [x] 1.3 New RC markers and Codex markers; keep the old ones recognized for removal; new backup suffix `.bak-tessera-`; verify with the existing setup tests, updated for the new names.
 - [x] 1.4 `isOurStatusLine()` / `hasOurStatusLine()` accept the old and the new path; verify uninstall removes a status line written with the old path.
 - [x] 1.5 Keep `discoverDirs()` excluding the old name and make sure `~/.tessera` is never matched; verify with a temp `HOME` containing both.

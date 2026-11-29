@@ -326,3 +326,28 @@ test('migration: the dashboard reads the old dir until it is moved', async (t) =
   assert.ok(st.accounts.some((a) => a.label === 'From old dir'), JSON.stringify(st.accounts));
   assert.ok(!st.accounts.some((a) => ['.claude-agent-tiles', '.tessera'].includes(path.basename(a.dir))), 'own data dir is not an account');
 });
+
+test('autostart files use the tessera names and the new data dir', async (t) => {
+  const s = await sandbox(t);
+  const r = s.run('print-autostart');
+  assert.strictEqual(r.code, 0, r.out);
+  const a = JSON.parse(r.out);
+  const app = s.p('.tessera', 'app', 'server.js'), log = s.p('.tessera', 'server.log');
+  assert.strictEqual(a.label, 'dev.tessera'); assert.strictEqual(a.unit, 'tessera.service');
+  assert.strictEqual(a.unitPath, s.p('.config', 'systemd', 'user', 'tessera.service'));
+  assert.strictEqual(a.plistPath, s.p('Library', 'LaunchAgents', 'dev.tessera.plist'));
+  assert.strictEqual(path.basename(a.winStartup), 'tessera.vbs');
+  // systemd unit
+  assert.match(a.unitFile, /^\[Unit\]\nDescription=tessera dashboard for coding agents\n/);
+  assert.ok(a.unitFile.includes(`ExecStart="${process.execPath}" "${app}"`), a.unitFile);
+  assert.ok(a.unitFile.includes(`Environment=PORT=${s.port}`));
+  assert.ok(a.unitFile.includes(`StandardOutput=append:${log}`) && a.unitFile.includes(`StandardError=append:${log}`));
+  assert.match(a.unitFile, /\[Install\]\nWantedBy=default\.target\n$/);
+  // launchd plist
+  assert.ok(a.plist.includes('<key>Label</key><string>dev.tessera</string>'));
+  assert.ok(a.plist.includes(`<string>${app}</string>`) && a.plist.includes(`<key>PORT</key><string>${s.port}</string>`));
+  assert.ok(a.plist.includes(`<key>StandardOutPath</key><string>${log}</string>`));
+  // Windows Startup script
+  assert.strictEqual(a.vbs, `CreateObject("WScript.Shell").Run """${process.execPath}"" ""${app}""", 0, False\r\n`);
+  for (const txt of [a.unitFile, a.plist, a.vbs]) assert.doesNotMatch(txt, /\.claude-agent-tiles|claude-agent-tiles\.service/);
+});

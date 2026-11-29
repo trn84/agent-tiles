@@ -4,17 +4,17 @@
 
 <h1 align="center">tessera</h1>
 
-<p align="center"><b>Every Claude Code agent, one stone in a live mosaic.</b></p>
+<p align="center"><b>Every coding agent, one stone in a live mosaic.</b></p>
 
 <p align="center"><a href="https://www.buymeacoffee.com/trn84"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=flat&logo=buy-me-a-coffee&logoColor=black" alt="Buy me a coffee"></a></p>
 
-A local live dashboard for [Claude Code](https://code.claude.com). It shows every running session, every subagent and every agent of an ultracode workflow as a tile, grouped by project, along with your usage limits and accounts.
+A local live dashboard for coding agents: [Claude Code](https://code.claude.com), Codex, opencode and pi. It shows every running session, every subagent and every agent of a Claude Code workflow (`ultracode`) as a tile, grouped by project, along with the usage limits of Claude Code and Codex and your Claude Code accounts. Claude Code is set up by default; the other agents are opt-in (see [Other agents](#other-agents-codex-opencode-pi)).
 
 *Tessera* is Latin for a single stone of a mosaic. The project used to be called *agent-tiles*, and its folders, service and settings still use that name.
 
 ![tessera dashboard: three projects side by side, subagents at work and finishing with their results](docs/dashboard.gif)
 
-> Unofficial community project, not affiliated with or endorsed by Anthropic.
+> Unofficial community project, not affiliated with or endorsed by Anthropic, OpenAI or the makers of opencode and pi.
 
 ## Features
 

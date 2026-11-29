@@ -125,3 +125,28 @@ test('codex file and OTLP for the same session: one project, no duplicate entrie
     assert.deepStrictEqual([ag.tokIn, ag.tokOut, ag.tokCache, ag.requests], [400, 50, 1800, 2]);
   } finally { await srv.stop(); }
 });
+
+test('codex rate_limits in session files: 5 h and weekly windows, newest reading wins, malformed ignored', async () => {
+  let repo;
+  const srv = await startServer({ adapters: ['codex'], prepare(home) { repo = makeRepo(path.join(home, 'repo')); sessionFile(home, SID3, repo); } });
+  try {
+    const st = await srv.until((s) => s.agentLimits.codex);
+    const L = st.agentLimits.codex;
+    assert.ok(L, 'limits present');
+    assert.deepStrictEqual(L.fiveHour, { pct: 14, resetsAt: 1768474800000, minutes: 300 }, 'newer line wins over the older-timestamp line written later');
+    assert.deepStrictEqual(L.sevenDay, { pct: 31, resetsAt: 1769000000000, minutes: 10080 });
+    assert.strictEqual(L.plan, 'plus');
+    assert.strictEqual(L.reached, null);
+    assert.strictEqual(L.at, Date.parse('2026-01-15T10:00:05.150Z'), 'malformed rate_limits do not replace it');
+    assert.strictEqual(st.agentLimits.claude, undefined);
+  } finally { await srv.stop(); }
+});
+
+test('codex without rate_limits: no limits', async () => {
+  const srv = await startServer({ adapters: ['codex'] });
+  try {
+    await srv.post('/v1/logs', otlp(SID1));
+    await srv.until((s) => feedOf(s, SID1)?.feed.some((e) => e.t === 'text'));
+    assert.deepStrictEqual((await srv.state()).agentLimits, {});
+  } finally { await srv.stop(); }
+});

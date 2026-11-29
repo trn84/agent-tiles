@@ -21,7 +21,8 @@
 // Feed entries come from both, de-duplicated by the ids the two sources share: a tool call is keyed by its call id
 // (OTLP call_id == CommandExecution item id), an agent message by its item id (agent_response item.id ==
 // AgentMessage id), a user prompt by its text within the session. Token usage is taken from whichever source
-// reports it first for a session, so it is never counted twice. Nothing is written to disk.
+// reports it first for a session, so it is never counted twice. Plan limits (rate_limits in token_count events,
+// 5 h and weekly window) are reported with ingest.limits, newest reading wins. Nothing is written to disk.
 'use strict';
 const path = require('path');
 const { createTailer } = require('../lib/tail');
@@ -79,6 +80,25 @@ module.exports = (ctx) => {
     if (name === 'apply_patch') return patchFiles(typeof i.input === 'string' ? i.input : raw).join(', ');
     if (name === 'exec') return one(raw).slice(0, 200); // code-mode script
     return util.toolSummary(name, i, {});
+  }
+
+  // rate_limits of a token_count event -> { fiveHour, sevenDay, extra, plan, reached } or null. Windows are told
+  // apart by their length, not by the primary/secondary name; other lengths are kept with their own label.
+  function rateLimits(rl) {
+    if (!rl || typeof rl !== 'object') return null;
+    const out = { fiveHour: null, sevenDay: null, extra: [], plan: typeof rl.plan_type === 'string' ? rl.plan_type : null,
+                  reached: typeof rl.rate_limit_reached_type === 'string' ? rl.rate_limit_reached_type : null };
+    let any = false;
+    for (const w of [rl.primary, rl.secondary]) {
+      if (!w || typeof w !== 'object' || w.used_percent == null || !Number.isFinite(Number(w.used_percent))) continue;
+      const minutes = num(w.window_minutes), at = num(w.resets_at);
+      const win = { pct: Number(w.used_percent), resetsAt: at ? at * 1000 : null, minutes: minutes || null };
+      any = true;
+      if (minutes === 300) out.fiveHour = win;
+      else if (minutes === 10080) out.sevenDay = win;
+      else out.extra.push(win);
+    }
+    return any ? out : null;
   }
 
   // ------------------------------------------------------------ OTLP logs
@@ -269,6 +289,8 @@ module.exports = (ctx) => {
       case 'user_message': feedUser(ag(), s, p.message, ts); return;            // older Codex versions
       case 'agent_message': feedText(ag(), s, null, p.message, ts); return;     // older Codex versions
       case 'token_count': {
+        const lim = rateLimits(p.rate_limits);
+        if (lim) ingest.limits('codex', lim, ts);
         if (f.usageRecords || !p.info) return; // newer files: token_usage_record is the per-response record
         const total = num(p.info.total_token_usage?.total_tokens), u = p.info.last_token_usage || {};
         if (total === f.lastTotal) return; // repeated (rate limit refresh)

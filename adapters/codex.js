@@ -23,6 +23,10 @@
 // AgentMessage id), a user prompt by its text within the session. Token usage is taken from whichever source
 // reports it first for a session, so it is never counted twice. Plan limits (rate_limits in token_count events,
 // 5 h and weekly window) are reported with ingest.limits, newest reading wins. Nothing is written to disk.
+//
+// Accounts: every registered Codex account is a home (CODEX_HOME). Session files are read from all of them; a session
+// and its limit readings belong to the home its file is in (accountDir). OTLP records carry user.email and
+// user.account_id, which are passed on as the session's identity.
 'use strict';
 const path = require('path');
 const { createTailer } = require('../lib/tail');
@@ -32,13 +36,13 @@ const MAX_SESSIONS = 1000;
 
 module.exports = (ctx) => {
   const { ingest, util } = ctx;
-  const sessions = new Map(); // sessionId -> { seen: Set(keys), usage: 'otlp'|'file'|null, innerTs, hinted }
+  const sessions = new Map(); // sessionId -> { seen: Set(keys), usage: 'otlp'|'file'|null, innerTs, hinted, ident }
 
   function st(sid) {
     let s = sessions.get(sid);
     if (!s) {
       if (sessions.size >= MAX_SESSIONS) sessions.delete(sessions.keys().next().value);
-      s = { seen: new Set(), usage: null, innerTs: 0, hinted: false };
+      s = { seen: new Set(), usage: null, innerTs: 0, hinted: false, ident: false };
       sessions.set(sid, s);
     }
     return s;
@@ -112,6 +116,10 @@ module.exports = (ctx) => {
     const ts = Date.parse(a['event.timestamp']) || util.nanoToMs(lr.timeUnixNano) || util.nanoToMs(lr.observedTimeUnixNano) || util.now();
     const s = st(sid);
     const model = a.model || a.slug || null;
+    if (!s.ident && (a['user.email'] || a['user.account_id'])) { // once per session: which account it runs under
+      s.ident = true;
+      ingest.session('codex', sid, ts, { email: a['user.email'] || null, accountId: a['user.account_id'] || null });
+    }
 
     switch (ev) {
       case 'conversation_starts': {
@@ -193,11 +201,23 @@ module.exports = (ctx) => {
     if (!h) return path.join(ctx.HOME, '.codex');
     return h.startsWith('~') ? path.join(ctx.HOME, h.slice(1)) : h;
   }
+  // All homes to read: the registered Codex accounts, plus CODEX_HOME / ~/.codex (also without a registry)
+  function codexHomes() {
+    const out = [];
+    for (const d of [...(ctx.accountDirs ? ctx.accountDirs('codex') : []), codexHome()]) if (d && !out.some((x) => path.resolve(x) === path.resolve(d))) out.push(path.resolve(d));
+    return out;
+  }
+  // The home a session file is in (the longest matching one, so ~/.codex-work never counts as ~/.codex)
+  function homeOf(file) {
+    let best = null;
+    for (const h of codexHomes()) if (file.startsWith(path.join(h, 'sessions') + path.sep) && (!best || h.length > best.length)) best = h;
+    return best;
+  }
   function fileState(file) {
     let f = files.get(file);
     if (!f) {
       const m = path.basename(file, '.jsonl').match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
-      f = { sid: m ? m[1] : path.basename(file, '.jsonl'), usageRecords: false, lastTotal: -1 };
+      f = { sid: m ? m[1] : path.basename(file, '.jsonl'), usageRecords: false, lastTotal: -1, home: homeOf(file) };
       files.set(file, f);
     }
     return f;
@@ -261,11 +281,11 @@ module.exports = (ctx) => {
       case 'session_meta': {
         const branch = p.git && typeof p.git.branch === 'string' ? p.git.branch : null;
         ingest.agent({ agent: 'codex', sessionId: sid, cwd: p.cwd || null, branch }, ts);
-        ingest.session('codex', sid, ts, { cwd: p.cwd || null, branch });
+        ingest.session('codex', sid, ts, { cwd: p.cwd || null, branch, accountDir: f.home });
         return;
       }
       case 'turn_context': {
-        ingest.session('codex', sid, ts, { cwd: p.cwd || null, model: p.model || null });
+        ingest.session('codex', sid, ts, { cwd: p.cwd || null, model: p.model || null, accountDir: f.home });
         return;
       }
       case 'token_usage_record': {
@@ -290,7 +310,7 @@ module.exports = (ctx) => {
       case 'agent_message': feedText(ag(), s, null, p.message, ts); return;     // older Codex versions
       case 'token_count': {
         const lim = rateLimits(p.rate_limits);
-        if (lim) ingest.limits('codex', lim, ts);
+        if (lim) ingest.limits('codex', lim, ts, { accountDir: f.home });
         if (f.usageRecords || !p.info) return; // newer files: token_usage_record is the per-response record
         const total = num(p.info.total_token_usage?.total_tokens), u = p.info.last_token_usage || {};
         if (total === f.lastTotal) return; // repeated (rate limit refresh)
@@ -314,7 +334,7 @@ module.exports = (ctx) => {
     span: () => false, // Codex traces only contain internal spans
     start() {
       tailer = createTailer({
-        roots: () => [path.join(codexHome(), 'sessions')],
+        roots: () => codexHomes().map((h) => path.join(h, 'sessions')),
         match: (file) => /rollout-.*\.jsonl$/.test(path.basename(file)),
         onLine,
         onReset: (file) => { files.delete(file); },

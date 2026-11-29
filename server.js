@@ -24,6 +24,8 @@ const BASE = (() => {
 })();
 const ACCOUNTS_FILE = path.join(BASE, 'accounts.json');
 const ACTIVE_FILE = path.join(BASE, 'active');
+const ACTIVE_CODEX_FILE = path.join(BASE, 'active-codex'); // active Codex account (CODEX_HOME), read by the codex() shell function
+const DEFAULT_CODEX_DIR = path.join(HOME, '.codex');
 const LIMITS_FILE = path.join(BASE, 'limits.json'); // last known usage limits per account, survives restarts
 const BODIES_DIR = path.resolve(process.env.BODIES_DIR || path.join(BASE, 'bodies'));
 const KEEP_BODIES = process.env.KEEP_BODIES === '1';
@@ -118,9 +120,11 @@ function readBranch(root) {
 }
 
 // ---------------------------------------------------------------- Accounts (one config dir per account)
-// Registry: ~/.tessera/accounts.json  [{ dir, label }]
-// Active account: ~/.tessera/active (a path) – the shell function claude() reads it on start.
-const accounts = new Map(); // dir -> { dir, label, auth, limits, configured, lastUsed }
+// Registry: ~/.tessera/accounts.json  [{ dir, label }] for Claude Code, [{ agent: 'codex', dir, label, identity }] for Codex.
+// Active account: ~/.tessera/active (a path) – the shell function claude() reads it on start; ~/.tessera/active-codex for codex().
+// Claude and Codex accounts share the registry file but live in separate maps, so every Claude code path stays Claude-only.
+const accounts = new Map(); // dir -> { dir, label, auth, limits, configured, lastUsed }  (Claude Code)
+const codexAccounts = new Map(); // dir -> { agent: 'codex', dir, label, auth: { email, accountId, plan }, limits, configured, exists, lastUsed }
 const sameDir = (a, b) => path.resolve(a) === path.resolve(b);
 function envFor(dir) {
   const e = { ...process.env };
@@ -148,6 +152,24 @@ function discoverDirs() {
   } catch { /* ignore */ }
   return out;
 }
+// Codex homes: ~/.codex and ~/.codex-* that look like a Codex home. CODEX_HOME of the server process is not
+// registered (the demo server points it into a temp dir); the adapter still reads it, without an account.
+const isCodexHome = (d) => { try { return fs.statSync(d).isDirectory() && ['config.toml', 'auth.json', 'sessions'].some((x) => fs.existsSync(path.join(d, x))); } catch { return false; } };
+function discoverCodexDirs() {
+  const out = [];
+  const add = (d) => { if (d && isCodexHome(d) && !out.some((x) => sameDir(x, d))) out.push(path.resolve(d)); };
+  add(DEFAULT_CODEX_DIR);
+  try { for (const name of fs.readdirSync(HOME)) if (/^\.codex[-_.]/i.test(name)) add(path.join(HOME, name)); } catch { /* ignore */ }
+  return out;
+}
+function codexLabelFor(dir) {
+  if (sameDir(dir, DEFAULT_CODEX_DIR)) return 'Codex';
+  return path.basename(dir).replace(/^\.?codex[-_.]?/i, '') || path.basename(dir);
+}
+function isCodexConfigured(dir) {
+  try { const t = fs.readFileSync(path.join(dir, 'config.toml'), 'utf8'); return /# >>> tessera(?: \(agent-tiles\))?: Codex telemetry >>>/.test(t) && t.includes(`127.0.0.1:${PORT}/v1/logs`); } catch { return false; }
+}
+const isCodexEntry = (r) => r && r.agent === 'codex';
 function isConfigured(dir) {
   const st = readJson(path.join(dir, 'settings.json'), {});
   return st?.env?.OTEL_EXPORTER_OTLP_ENDPOINT === `http://127.0.0.1:${PORT}`;
@@ -163,6 +185,7 @@ function saveLimits() {
   if (limitsTimer) { clearTimeout(limitsTimer); limitsTimer = null; }
   const out = {};
   for (const a of accounts.values()) if (a.limits) out[a.dir] = a.limits;
+  for (const a of codexAccounts.values()) if (a.limits) out['codex:' + a.dir] = a.limits; // Claude keys stay plain paths
   try { writeJsonAtomic(LIMITS_FILE, out); } catch { /* read-only */ }
 }
 function scheduleSaveLimits() { if (!limitsTimer) limitsTimer = setTimeout(saveLimits, 5000); }
@@ -171,10 +194,20 @@ function loadAccounts() {
   let reg = readJson(ACCOUNTS_FILE, []);
   if (!Array.isArray(reg)) reg = [];
   let changed = false;
-  for (const d of discoverDirs()) if (!reg.some((r) => sameDir(r.dir, d))) { reg.push({ dir: d, label: labelFor(d) }); changed = true; }
+  for (const d of discoverDirs()) if (!reg.some((r) => !isCodexEntry(r) && sameDir(r.dir, d))) { reg.push({ dir: d, label: labelFor(d) }); changed = true; }
+  for (const d of discoverCodexDirs()) if (!reg.some((r) => isCodexEntry(r) && sameDir(r.dir, d))) { reg.push({ agent: 'codex', dir: d, label: codexLabelFor(d) }); changed = true; }
   if (changed) { try { writeJsonAtomic(ACCOUNTS_FILE, reg); } catch { /* read-only */ } }
-  const seen = new Set();
+  const seen = new Set(), seenCodex = new Set();
+  for (const r of reg.filter(isCodexEntry)) {
+    const dir = path.resolve(r.dir); seenCodex.add(dir);
+    const a = codexAccounts.get(dir) || { agent: 'codex', dir, auth: r.identity && typeof r.identity === 'object' ? { ...r.identity } : null, limits: savedLimits['codex:' + dir] || null, lastUsed: 0 };
+    a.label = r.label || codexLabelFor(dir);
+    a.configured = isCodexConfigured(dir); a.exists = fs.existsSync(dir);
+    codexAccounts.set(dir, a);
+  }
+  for (const d of [...codexAccounts.keys()]) if (!seenCodex.has(d)) codexAccounts.delete(d);
   for (const r of reg) {
+    if (isCodexEntry(r)) continue;
     const dir = path.resolve(r.dir); seen.add(dir);
     const a = accounts.get(dir) || { dir, auth: null, limits: savedLimits[dir] || null, lastUsed: 0 };
     a.label = r.label || labelFor(dir);
@@ -186,7 +219,23 @@ function loadAccounts() {
   dirtyMeta = true;
 }
 function saveRegistry() {
-  writeJsonAtomic(ACCOUNTS_FILE, [...accounts.values()].map((a) => ({ dir: a.dir, label: a.label })));
+  writeJsonAtomic(ACCOUNTS_FILE, [...accounts.values()].map((a) => ({ dir: a.dir, label: a.label }))
+    .concat([...codexAccounts.values()].map((a) => ({ agent: 'codex', dir: a.dir, label: a.label, ...(a.auth ? { identity: a.auth } : {}) }))));
+}
+function activeCodexDir() {
+  try { const d = fs.readFileSync(ACTIVE_CODEX_FILE, 'utf8').trim(); if (d) return path.resolve(d); } catch { /* none */ }
+  return DEFAULT_CODEX_DIR;
+}
+const codexAccountFor = (dir) => (dir ? codexAccounts.get(path.resolve(dir)) || null : null);
+const accountOf = (agent, dir) => (agent === 'codex' ? codexAccountFor(dir) : accountFor(dir));
+// Identity of a Codex account, from telemetry (user.email, user.account_id) and limit data (plan_type). Kept in the registry.
+function setCodexIdentity(a, f) {
+  if (!a || !f) return;
+  const next = { ...(a.auth || {}) };
+  for (const k of ['email', 'accountId', 'plan']) if (f[k]) next[k] = String(f[k]);
+  if (JSON.stringify(next) === JSON.stringify(a.auth || {})) return;
+  a.auth = next; dirtyMeta = true;
+  try { saveRegistry(); } catch { /* read-only */ }
 }
 function activeDir() {
   try { const d = fs.readFileSync(ACTIVE_FILE, 'utf8').trim(); if (d) return path.resolve(d); } catch { /* none */ }
@@ -211,8 +260,11 @@ function pollAllAuth() { for (const a of accounts.values()) if (a.exists) pollAu
 loadAccounts();
 setInterval(loadAccounts, 30000);
 if (POLL_SESSIONS) { setInterval(pollAllAuth, 60000); setTimeout(pollAllAuth, 300); }
-let lastActive = activeDir();
-setInterval(() => { const d = activeDir(); if (d !== lastActive) { lastActive = d; dirtyMeta = true; } }, 2000);
+let lastActive = activeDir(), lastActiveCodex = activeCodexDir();
+setInterval(() => {
+  const d = activeDir(), c = activeCodexDir();
+  if (d !== lastActive || c !== lastActiveCodex) { lastActive = d; lastActiveCodex = c; dirtyMeta = true; }
+}, 2000);
 
 // Claude Code writes <config-dir>/projects/<folder>/<session-id>.jsonl per session, each line with "cwd".
 // (Internal format – so it is only used to find the working directory, with fallbacks.)
@@ -325,9 +377,19 @@ function loginCommand(dir) {
   if (process.platform === 'win32') return sameDir(dir, DEFAULT_DIR) ? 'claude auth login' : `$env:CLAUDE_CONFIG_DIR="${dir}"; claude auth login`;
   return sameDir(dir, DEFAULT_DIR) ? 'claude auth login' : `CLAUDE_CONFIG_DIR="${dir}" claude auth login`;
 }
+function codexLoginCommand(dir) {
+  if (sameDir(dir, DEFAULT_CODEX_DIR)) return 'codex login';
+  return process.platform === 'win32' ? `$env:CODEX_HOME="${dir}"; codex login` : `CODEX_HOME="${dir}" codex login`;
+}
+function codexAccountSummary(a) {
+  const sess = [...sessions.values()].filter((s) => s.agent === 'codex' && s.accountDir && sameDir(s.accountDir, a.dir));
+  return { agent: 'codex', dir: a.dir, label: a.label, auth: a.auth, limits: a.limits, configured: a.configured, exists: a.exists,
+           isDefault: sameDir(a.dir, DEFAULT_CODEX_DIR), active: sameDir(a.dir, activeCodexDir()),
+           sessionsLive: sess.filter((s) => now() - s.lastSeen < 120000).length, loginCommand: codexLoginCommand(a.dir) };
+}
 function accountSummary(a) {
-  const sess = [...sessions.values()].filter((s) => s.accountDir && sameDir(s.accountDir, a.dir));
-  return { dir: a.dir, label: a.label, auth: a.auth, limits: a.limits, configured: a.configured, statusLine: a.statusLine,
+  const sess = [...sessions.values()].filter((s) => s.agent === 'claude' && s.accountDir && sameDir(s.accountDir, a.dir));
+  return { agent: 'claude', dir: a.dir, label: a.label, auth: a.auth, limits: a.limits, configured: a.configured, statusLine: a.statusLine,
            exists: a.exists, isDefault: sameDir(a.dir, DEFAULT_DIR), active: sameDir(a.dir, activeDir()),
            sessionsLive: sess.filter((s) => s.live || now() - s.lastSeen < 120000).length, loginCommand: loginCommand(a.dir) };
 }
@@ -408,7 +470,23 @@ function ingestSession(kind, sessionId, ts, f = {}) {
   for (const k of ['name', 'model', 'firstPrompt']) if (f[k] && s[k] !== f[k]) { s[k] = k === 'firstPrompt' ? String(f[k]).slice(0, 300) : f[k]; dirtyMeta = true; }
   if ('hint' in f && s.hint !== f.hint) { s.hint = f.hint || null; dirtyMeta = true; }
   if ('live' in f) { s.live = f.live; s.liveAt = now(); dirtyMeta = true; }
+  if (f.email && s.email !== f.email) { s.email = String(f.email); dirtyMeta = true; }
+  if (kind === 'codex') attributeCodex(s, f);
   return s;
+}
+// A Codex session belongs to the account whose home holds its session file (f.accountDir, from the adapter).
+// Telemetry only carries user.email: it is passed on to the account once the session is attributed,
+// and used to find the account while the session file has not been read yet.
+function attributeCodex(s, f) {
+  if (f.accountDir && !(s.accountDir && sameDir(s.accountDir, f.accountDir))) {
+    const a = codexAccountFor(f.accountDir);
+    if (a) { s.accountDir = a.dir; dirtyMeta = true; }
+  }
+  if (!s.accountDir && s.email) {
+    for (const a of codexAccounts.values()) if (a.auth?.email === s.email) { s.accountDir = a.dir; dirtyMeta = true; break; }
+  }
+  const a = codexAccountFor(s.accountDir);
+  if (a) { a.lastUsed = now(); if (s.email || f.accountId) setCodexIdentity(a, { email: s.email, accountId: f.accountId }); }
 }
 
 // Feed entry of type user | text | error | note. A main agent's first user prompt becomes its prompt.
@@ -438,12 +516,31 @@ function ingestUsage(ag, u = {}) {
 
 // Plan limits of a non-Claude agent: l = { fiveHour, sevenDay, extra, plan, reached }, windows { pct, resetsAt (ms), minutes }.
 // The reading with the newest ts wins, so replaying old files in any order is safe.
+// With opts.accountDir (Codex: the home the session file came from) the reading belongs to that account, newest per
+// account, and is saved with the Claude limits. Readings without a known account are kept per agent as before.
 const agentLimits = {}; // agent -> { ...l, at }
-function ingestLimits(agent, l, ts) {
+function ingestLimits(agent, l, ts, opts = {}) {
   const at = Number(ts) || now();
-  if (!agent || !l || typeof l !== 'object' || (agentLimits[agent] && agentLimits[agent].at > at)) return;
-  agentLimits[agent] = { fiveHour: l.fiveHour || null, sevenDay: l.sevenDay || null, extra: l.extra || [], plan: l.plan || null, reached: l.reached || null, at };
+  if (!agent || !l || typeof l !== 'object') return;
+  const val = { fiveHour: l.fiveHour || null, sevenDay: l.sevenDay || null, extra: l.extra || [], plan: l.plan || null, reached: l.reached || null, at };
+  const acc = agent === 'codex' ? codexAccountFor(opts.accountDir) : null;
+  if (acc) {
+    if (acc.limits && acc.limits.at > at) return;
+    acc.limits = val;
+    if (val.plan) setCodexIdentity(acc, { plan: val.plan });
+    scheduleSaveLimits(); dirtyMeta = true;
+    return;
+  }
+  if (agentLimits[agent] && agentLimits[agent].at > at) return;
+  agentLimits[agent] = val;
   dirtyMeta = true;
+}
+// Limits shown in the header per agent: for Codex those of the active Codex account, else the newest unattributed reading
+function headerLimits() {
+  const out = { ...agentLimits };
+  const active = codexAccountFor(activeCodexDir());
+  if (active?.limits) out.codex = { ...active.limits, account: active.label };
+  return out;
 }
 
 // Tool call, created or merged by id: t = { id, ts, seq, name, input, summary, ok, ms, error, output, outputKind, srcTrunc }
@@ -475,7 +572,7 @@ function getAgent(a, ts) {
     runId: a['workflow.run_id'], runName: a['workflow.name'], email: a['user.email'],
     cwd: a['project.dir'] || (Array.isArray(hp) && hp.length ? hp[0] : null) }, ts);
   const s = sessions.get(ag.sessionId);
-  if (s && !s.accountDir && s.email) { const acc = accountByEmail(s.email); if (acc) { s.accountDir = acc.dir; dirtyMeta = true; } }
+  if (s && s.agent === 'claude' && !s.accountDir && s.email) { const acc = accountByEmail(s.email); if (acc) { s.accountDir = acc.dir; dirtyMeta = true; } }
   return ag;
 }
 
@@ -860,7 +957,8 @@ function sessionSummary(s) {
 }
 function meta() {
   return { sessions: [...sessions.values()].map(sessionSummary), runs: [...runs.values()].map(runSummary),
-           accounts: [...accounts.values()].map(accountSummary), activeDir: activeDir(), agentLimits,
+           accounts: [...accounts.values()].map(accountSummary).concat([...codexAccounts.values()].map(codexAccountSummary)),
+           activeDir: activeDir(), activeCodexDir: activeCodexDir(), agentLimits: headerLimits(),
            stats: { ...stats, polling: POLL_SESSIONS, platform: process.platform } };
 }
 function snapshot(tileFeed = TILE_FEED) { return { now: now(), ...meta(), agents: [...agents.values()].map((a) => agentSummary(a, false, tileFeed)) }; }
@@ -902,6 +1000,7 @@ const ADAPTERS = (() => {
         util: { attrsToObj, anyValue, nanoToMs, clip, safeJson, isRedacted, toolSummary, findGitRoot, now },
         get stats() { return adapterStats(name); },
         HOME, MAX_OUTPUT, env: process.env,
+        accountDirs: (agent) => (agent === 'codex' ? [...codexAccounts.keys()] : []), // registered account dirs of an agent
         log: (...m) => console.log(`[${name}]`, ...m),
       };
       const ad = factory(ctx);
@@ -987,13 +1086,14 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname.startsWith('/api/accounts/')) {
       const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
-      const acc = body.dir ? accountFor(body.dir) : null;
+      const agent = body.agent === 'codex' ? 'codex' : 'claude';
+      const acc = body.dir ? accountOf(agent, body.dir) : null;
       const reply = (code, obj) => { dirtyMeta = true; res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
       if (url.pathname === '/api/accounts/activate') {
         if (!acc) return reply(404, { error: 'unknown account' });
         fs.mkdirSync(BASE, { recursive: true });
-        fs.writeFileSync(ACTIVE_FILE, acc.dir + '\n');
-        lastActive = acc.dir;
+        if (agent === 'codex') { fs.writeFileSync(ACTIVE_CODEX_FILE, acc.dir + '\n'); lastActiveCodex = acc.dir; }
+        else { fs.writeFileSync(ACTIVE_FILE, acc.dir + '\n'); lastActive = acc.dir; }
         return reply(200, { ok: true });
       }
       if (url.pathname === '/api/accounts/rename') {
@@ -1003,19 +1103,21 @@ const server = http.createServer(async (req, res) => {
       }
       if (url.pathname === '/api/accounts/setup') {
         if (!acc) return reply(404, { error: 'unknown account' });
-        const r = await runSetup(['configure', acc.dir]); loadAccounts(); pollAuth(acc);
+        const r = await runSetup(agent === 'codex' ? ['configure', '--codex', acc.dir] : ['configure', acc.dir]); loadAccounts();
+        if (agent === 'claude') pollAuth(acc);
         return reply(r.ok ? 200 : 500, { ok: r.ok, out: r.out });
       }
       if (url.pathname === '/api/accounts/add') {
         const label = String(body.label || '').trim().slice(0, 40);
         if (!label) return reply(400, { error: 'name missing' });
-        let dir = path.join(HOME, '.claude-' + slug(label)); let n = 2;
-        while (accounts.has(dir)) dir = path.join(HOME, '.claude-' + slug(label) + '-' + n++);
+        const prefix = agent === 'codex' ? '.codex-' : '.claude-';
+        let dir = path.join(HOME, prefix + slug(label)); let n = 2;
+        while (fs.existsSync(dir) || accounts.has(dir) || codexAccounts.has(dir)) dir = path.join(HOME, prefix + slug(label) + '-' + n++);
         fs.mkdirSync(dir, { recursive: true });
-        const reg = readJson(ACCOUNTS_FILE, []); reg.push({ dir, label }); writeJsonAtomic(ACCOUNTS_FILE, reg);
+        const reg = readJson(ACCOUNTS_FILE, []); reg.push(agent === 'codex' ? { agent, dir, label } : { dir, label }); writeJsonAtomic(ACCOUNTS_FILE, reg);
         loadAccounts();
-        const r = await runSetup(['configure', dir]); loadAccounts();
-        return reply(200, { ok: true, dir, setup: r.ok, out: r.out, loginCommand: loginCommand(dir) });
+        const r = await runSetup(agent === 'codex' ? ['configure', '--codex', dir] : ['configure', dir]); loadAccounts();
+        return reply(200, { ok: true, dir, agent, setup: r.ok, out: r.out, loginCommand: agent === 'codex' ? codexLoginCommand(dir) : loginCommand(dir) });
       }
       if (url.pathname === '/api/accounts/refresh') { loadAccounts(); pollAllAuth(); return reply(200, { ok: true }); }
       return reply(404, { error: 'unknown' });

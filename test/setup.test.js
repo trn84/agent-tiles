@@ -1,0 +1,239 @@
+// setup.js against a temporary HOME: default install leaves other agents alone, and --codex / --opencode / --pi
+// configure and unconfigure exactly what they add. Never touches the real HOME (HOME, PORT and agent dirs are overridden).
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs'), path = require('path'), os = require('os'), net = require('net'), http = require('http');
+const { spawnSync } = require('child_process');
+const SETUP = path.join(__dirname, '..', 'setup.js');
+const hasCodex = spawnSync('codex', ['--version'], { stdio: 'ignore' }).status === 0;
+
+const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+
+async function sandbox(t, { pathOnlyNode = false } = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tessera-setup-test-'));
+  const port = await freePort();
+  const env = { PATH: pathOnlyNode ? path.dirname(process.execPath) : process.env.PATH, HOME: home, PORT: String(port), POLL_SESSIONS: '0', TMPDIR: os.tmpdir() };
+  const run = (...a) => {
+    const r = spawnSync(process.execPath, [SETUP, ...a], { env, encoding: 'utf8', timeout: 60000 });
+    return { code: r.status, out: r.stdout + r.stderr };
+  };
+  const p = (...x) => path.join(home, ...x);
+  const write = (f, c, mode) => { fs.mkdirSync(path.dirname(p(f)), { recursive: true }); fs.writeFileSync(p(f), c, mode ? { mode } : undefined); };
+  const read = (f) => fs.readFileSync(p(f), 'utf8');
+  const state = () => JSON.parse(read('.claude-agent-tiles/installed.json'));
+  t.after(() => {
+    const pid = p('.claude-agent-tiles', 'server.pid'); // install starts a detached dashboard on the test port
+    if (fs.existsSync(pid)) { try { process.kill(Number(fs.readFileSync(pid, 'utf8'))); } catch { /* gone */ } }
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  fs.mkdirSync(p('.claude'));
+  return { home, port, env, run, p, write, read, state };
+}
+const INSTALL = ['install', '--no-autostart', '--no-shell'];
+const backups = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.includes('.bak-agent-tiles-')) : []);
+
+test('default install touches no non-Claude file', async (t) => {
+  const s = await sandbox(t);
+  const files = { '.codex/config.toml': 'model = "o3"\n', '.config/opencode/opencode.jsonc': '{\n  // mine\n}\n', '.config/opencode/service.json': '{\n  "password": "x"\n}\n', '.pi/agent/sessions/a/s.jsonl': '{}\n' };
+  for (const [f, c] of Object.entries(files)) s.write(f, c);
+  const old = new Date('2020-01-01');
+  for (const f of Object.keys(files)) fs.utimesSync(s.p(f), old, old);
+  const r = s.run(...INSTALL);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /optional: node setup.js install --codex/);
+  for (const [f, c] of Object.entries(files)) {
+    assert.strictEqual(s.read(f), c, f);
+    assert.strictEqual(fs.statSync(s.p(f)).mtimeMs, old.getTime(), f + ' mtime');
+  }
+  for (const d of ['.codex', '.config/opencode', '.pi/agent']) assert.deepStrictEqual(fs.readdirSync(s.p(d)).sort(), Object.keys(files).filter((f) => f.startsWith(d + '/')).map((f) => f.slice(d.length + 1).split('/')[0]).sort(), d);
+  assert.deepStrictEqual(s.state().agents, {});
+  assert.match(s.read('.claude/settings.json'), /OTEL_EXPORTER_OTLP_ENDPOINT/);
+});
+
+test('codex: fresh config is created, validated and removed again', async (t) => {
+  const s = await sandbox(t);
+  fs.mkdirSync(s.p('.codex'));
+  const r = s.run(...INSTALL, '--codex');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /✓ Codex/); assert.match(r.out, /restart running Codex sessions/);
+  const toml = s.read('.codex/config.toml');
+  assert.match(toml, new RegExp(`^# >>> tessera[^\\n]*\\n(#[^\\n]*\\n)*\\[otel\\]\\nexporter = \\{ otlp-http = \\{ endpoint = "http://127\\.0\\.0\\.1:${s.port}/v1/logs", protocol = "json" \\} \\}\\nlog_user_prompt = true\\nlog_agent_responses = true\\n# <<< tessera`));
+  assert.doesNotMatch(toml, /trace_exporter/);
+  if (hasCodex) assert.strictEqual(spawnSync('codex', ['features', 'list'], { env: { ...process.env, CODEX_HOME: s.p('.codex') }, stdio: 'ignore' }).status, 0, 'codex accepts the generated config');
+  const u = s.run('uninstall', '--codex');
+  assert.strictEqual(u.code, 0, u.out);
+  assert.ok(!fs.existsSync(s.p('.codex/config.toml')), u.out);
+  assert.ok(fs.existsSync(s.p('.claude-agent-tiles/installed.json')), 'uninstall --codex keeps the rest');
+});
+
+for (const trailing of ['\n', '']) {
+  test(`codex: existing content is preserved byte for byte (${trailing ? 'with' : 'without'} final newline)`, async (t) => {
+    const s = await sandbox(t);
+    const orig = `model = "o3"\napproval_policy = "never"\n\n[tui]\ntheme = "dark"\n\n[projects."/tmp/x"]\ntrust_level = "trusted"${trailing}`;
+    s.write('.codex/config.toml', orig);
+    let r = s.run(...INSTALL, '--codex'); assert.strictEqual(r.code, 0, r.out);
+    const after = s.read('.codex/config.toml');
+    assert.ok(after.startsWith(orig), 'original bytes kept as prefix');
+    assert.strictEqual(backups(s.p('.codex')).length, 1);
+    assert.strictEqual(fs.readFileSync(s.p('.codex', backups(s.p('.codex'))[0]), 'utf8'), orig);
+    r = s.run(...INSTALL, '--codex'); assert.strictEqual(r.code, 0, r.out); // re-install replaces the block, no duplicate
+    assert.strictEqual(s.read('.codex/config.toml'), after);
+    r = s.run('uninstall', '--codex'); assert.strictEqual(r.code, 0, r.out);
+    assert.strictEqual(s.read('.codex/config.toml'), orig);
+  });
+}
+
+test('codex: an existing [otel] table is skipped, --force comments it out and uninstall restores it', async (t) => {
+  const s = await sandbox(t);
+  const orig = 'model = "o3"\n\n[otel]\nenvironment = "corp"\nexporter = { otlp-http = { endpoint = "https://otel.corp/v1/logs", protocol = "binary" } }\n\n[otel.span_attributes]\nteam = "a"\n\n[tui]\ntheme = "dark"\n';
+  s.write('.codex/config.toml', orig);
+  let r = s.run(...INSTALL, '--codex');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /⚠ Codex .*already configures telemetry \(\[otel\]\).*--force/);
+  assert.strictEqual(s.read('.codex/config.toml'), orig);
+  assert.strictEqual(backups(s.p('.codex')).length, 0);
+
+  r = s.run(...INSTALL, '--codex', '--force');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /commented out/);
+  const forced = s.read('.codex/config.toml');
+  assert.match(forced, /^# \[tessera-disabled\] \[otel\]$/m);
+  assert.match(forced, /^# \[tessera-disabled\] \[otel\.span_attributes\]$/m);
+  assert.match(forced, /^\[tui\]\ntheme = "dark"$/m);
+  if (hasCodex) assert.strictEqual(spawnSync('codex', ['features', 'list'], { env: { ...process.env, CODEX_HOME: s.p('.codex') }, stdio: 'ignore' }).status, 0);
+  r = s.run('uninstall', '--codex'); assert.strictEqual(r.code, 0, r.out);
+  assert.strictEqual(s.read('.codex/config.toml'), orig);
+});
+
+test('codex: a top-level otel key is refused even with --force', async (t) => {
+  const s = await sandbox(t);
+  const orig = 'otel.environment = "corp"\nmodel = "o3"\n';
+  s.write('.codex/config.toml', orig);
+  const r = s.run(...INSTALL, '--codex', '--force');
+  assert.match(r.out, /cannot disable safely/);
+  assert.strictEqual(s.read('.codex/config.toml'), orig);
+});
+
+test('codex: malformed config is left unchanged and other agents continue', async (t) => {
+  const s = await sandbox(t);
+  const orig = hasCodex ? 'model = \n[unclosed\n' : Buffer.from([0x6d, 0x3d, 0xff, 0xfe, 0x0a]);
+  s.write('.codex/config.toml', orig);
+  fs.mkdirSync(s.p('.pi/agent/sessions'), { recursive: true });
+  const r = s.run(...INSTALL, '--codex', '--pi');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /⚠ Codex .*left unchanged/);
+  assert.deepStrictEqual(fs.readFileSync(s.p('.codex/config.toml')), Buffer.from(orig));
+  assert.match(r.out, /✓ pi/);
+  assert.deepStrictEqual(s.state().agents.pi, { enabled: true });
+  assert.strictEqual(s.state().agents.codex, undefined);
+});
+
+test('codex: CODEX_HOME is respected', async (t) => {
+  const s = await sandbox(t);
+  const ch = s.p('elsewhere', 'codex'); fs.mkdirSync(ch, { recursive: true });
+  s.env.CODEX_HOME = ch;
+  const r = s.run(...INSTALL, '--codex'); assert.strictEqual(r.code, 0, r.out);
+  assert.match(fs.readFileSync(path.join(ch, 'config.toml'), 'utf8'), /\[otel\]/);
+  assert.ok(!fs.existsSync(s.p('.codex')));
+});
+
+test('opencode: service env is merged, password kept, uninstall restores the exact bytes', async (t) => {
+  const s = await sandbox(t);
+  const orig = '{\n  "password": "secret",\n  "port": 4998\n}\n';
+  const jsonc = '{\n  // my comment\n  "$schema": "https://opencode.ai/config.json"\n}\n';
+  s.write('.config/opencode/service.json', orig, 0o600);
+  s.write('.config/opencode/opencode.jsonc', jsonc);
+  let r = s.run(...INSTALL, '--opencode');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /opencode service restart/);
+  const svc = JSON.parse(s.read('.config/opencode/service.json'));
+  assert.deepStrictEqual(svc, { password: 'secret', port: 4998, env: { OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${s.port}` } });
+  assert.strictEqual(fs.statSync(s.p('.config/opencode/service.json')).mode & 0o777, 0o600);
+  assert.strictEqual(s.read('.config/opencode/opencode.jsonc'), jsonc);
+  assert.strictEqual(backups(s.p('.config/opencode')).length, 1);
+  r = s.run('status');
+  assert.match(r.out, /opencode\s+configured for tessera/);
+  r = s.run('uninstall', '--opencode'); assert.strictEqual(r.code, 0, r.out);
+  assert.strictEqual(s.read('.config/opencode/service.json'), orig);
+  assert.strictEqual(s.read('.config/opencode/opencode.jsonc'), jsonc);
+});
+
+test('opencode: foreign endpoint is skipped, --force replaces it and uninstall restores it; fresh file is removed again', async (t) => {
+  const s = await sandbox(t);
+  const orig = '{\n  "env": {\n    "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otel.corp",\n    "FOO": "1"\n  }\n}\n';
+  s.write('.config/opencode/service.json', orig);
+  let r = s.run(...INSTALL, '--opencode');
+  assert.match(r.out, /⚠ opencode .*already sets OTEL_EXPORTER_OTLP_ENDPOINT=https:\/\/otel\.corp.*--force/);
+  assert.strictEqual(s.read('.config/opencode/service.json'), orig);
+  r = s.run(...INSTALL, '--opencode', '--force');
+  assert.strictEqual(JSON.parse(s.read('.config/opencode/service.json')).env.OTEL_EXPORTER_OTLP_ENDPOINT, `http://127.0.0.1:${s.port}`);
+  // the user changes something else meanwhile → uninstall only reverts our key
+  const changed = JSON.parse(s.read('.config/opencode/service.json')); changed.env.BAR = '2';
+  fs.writeFileSync(s.p('.config/opencode/service.json'), JSON.stringify(changed, null, 2) + '\n');
+  r = s.run('uninstall', '--opencode'); assert.strictEqual(r.code, 0, r.out);
+  assert.deepStrictEqual(JSON.parse(s.read('.config/opencode/service.json')), { env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.corp', FOO: '1', BAR: '2' } });
+
+  fs.rmSync(s.p('.config/opencode/service.json'));
+  s.run(...INSTALL, '--opencode');
+  assert.ok(fs.existsSync(s.p('.config/opencode/service.json')));
+  s.run('uninstall', '--opencode');
+  assert.ok(!fs.existsSync(s.p('.config/opencode/service.json')));
+});
+
+test('opencode: malformed service.json is left unchanged; XDG_CONFIG_HOME is respected', async (t) => {
+  const s = await sandbox(t);
+  s.env.XDG_CONFIG_HOME = s.p('xdg');
+  s.write('xdg/opencode/service.json', '{ "password": ');
+  const r = s.run(...INSTALL, '--opencode');
+  assert.match(r.out, /⚠ opencode .*not valid JSON.*left unchanged/);
+  assert.strictEqual(s.read('xdg/opencode/service.json'), '{ "password": ');
+});
+
+test('status: not found without binaries, dashboard not running', async (t) => {
+  const s = await sandbox(t, { pathOnlyNode: true });
+  const r = s.run('status');
+  assert.strictEqual(r.code, 0, r.out);
+  for (const a of ['codex', 'opencode', 'pi']) assert.match(r.out, new RegExp(`not found \\(no "${a}" on PATH`));
+  assert.match(r.out, /Claude Code\s+not configured · dashboard not running/);
+  const i = s.run(...INSTALL, '--codex');
+  assert.match(i.out, /⚠ Codex\s+not found/);
+  assert.ok(!fs.existsSync(s.p('.codex')));
+});
+
+test('status: sessions seen recently, from the running dashboard', async (t) => {
+  const s = await sandbox(t);
+  fs.mkdirSync(s.p('.codex'));
+  fs.mkdirSync(s.p('.pi/agent/sessions'), { recursive: true });
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(req.url === '/api/state' ? JSON.stringify({ sessions: [{ agent: 'codex', lastSeen: Date.now() - 5 * 60000 }, { agent: 'claude', lastSeen: Date.now() }] }) : '{}');
+  });
+  await new Promise((r) => srv.listen(s.port, '127.0.0.1', r));
+  t.after(() => srv.close());
+  const r = await new Promise((resolve) => { // async spawn: the fake dashboard runs in this process
+    const p = require('child_process').spawn(process.execPath, [SETUP, 'status'], { env: s.env });
+    let out = ''; p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; }); p.on('exit', () => resolve(out));
+  });
+  assert.match(r, /Dashboard:\s+running/);
+  assert.match(r, /Codex\s+.*· sessions seen, last 5 min ago/);
+  assert.match(r, /Claude Code\s+.*· sessions seen, last just now/);
+  assert.match(r, /pi\s+installed, not enabled.*· no sessions seen/);
+});
+
+test('full uninstall removes what setup added for every agent', async (t) => {
+  const s = await sandbox(t);
+  const toml = '[tui]\ntheme = "dark"\n';
+  s.write('.codex/config.toml', toml);
+  fs.mkdirSync(s.p('.config/opencode'), { recursive: true });
+  fs.mkdirSync(s.p('.pi/agent/sessions'), { recursive: true });
+  let r = s.run(...INSTALL, '--all-agents');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /3\. Other agents/);
+  assert.deepStrictEqual(Object.keys(s.state().agents).sort(), ['codex', 'opencode', 'pi']);
+  r = s.run('uninstall');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.strictEqual(s.read('.codex/config.toml'), toml);
+  assert.ok(!fs.existsSync(s.p('.config/opencode/service.json')));
+  assert.ok(!fs.existsSync(s.p('.claude-agent-tiles/installed.json')));
+});

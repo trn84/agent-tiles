@@ -3,13 +3,18 @@
 //
 //   node setup.js install            install the dashboard, configure every account dir found,
 //                                    add the "claude" shell function for account switching, autostart
-//   node setup.js uninstall          remove everything again
-//   node setup.js status             show what is set up
+//   node setup.js uninstall          remove everything again (for every agent)
+//   node setup.js status             show what is set up, for Claude Code and every other agent
 //   node setup.js use <name|dir>     switch the active account (same as the button in the dashboard)
 //   node setup.js configure <dir>    configure a single account dir (used by the dashboard)
 //
 // Options: --no-autostart, --no-statusline (no limit display), --no-shell (no shell function),
 //          --force (overwrite existing third-party OTEL settings)
+// Other agents (opt-in, install and uninstall): --codex, --opencode, --pi, --all-agents
+//   install --codex      also send Codex telemetry to the dashboard ([otel] block in $CODEX_HOME/config.toml)
+//   install --opencode   also send opencode telemetry (env entry in the opencode service config service.json)
+//   install --pi         mark pi as enabled (nothing is written; tessera reads ~/.pi/agent/sessions)
+//   uninstall --codex    remove only what setup added for Codex (no agent option: remove everything)
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -32,6 +37,8 @@ const FORCE = args.includes('--force');
 const AUTOSTART = !args.includes('--no-autostart');
 const NO_STATUSLINE = args.includes('--no-statusline');
 const NO_SHELL = args.includes('--no-shell');
+const OTHER_AGENTS = ['codex', 'opencode', 'pi'];
+const SELECTED = OTHER_AGENTS.filter((a) => args.includes('--all-agents') || args.includes('--' + a));
 
 const say = (...m) => console.log(...m);
 const die = (m) => { console.error('✗ ' + m); process.exit(1); };
@@ -48,6 +55,7 @@ function loadState() {
     if (st.keys) st.dirs[DEFAULT_DIR] = { keys: st.keys, origStatusLine: st.origStatusLine ?? null, statusLine: !!st.statusLine };
     delete st.keys; delete st.origStatusLine; delete st.statusLine;
   }
+  if (!st.agents) st.agents = {};
   return st;
 }
 const PORT = process.env.PORT || loadState().port || '4318';
@@ -212,6 +220,231 @@ function removeShell(files) {
   }
 }
 
+// Claude Code as an agent entry: every account dir (unchanged behavior, used by install / uninstall / status)
+const claude = {
+  configure(st) {
+    addToRegistry(discoverDirs());
+    if (process.env.CLAUDE_CONFIG_DIR) addToRegistry([process.env.CLAUDE_CONFIG_DIR]);
+    for (const r of registry()) {
+      let res; try { res = configureDir(r.dir, st); } catch (e) { res = { ok: false, msg: e.message }; }
+      say(`  ${res.ok ? '✓' : '⚠'} ${r.label.padEnd(14)} ${r.dir} – ${res.msg}`);
+    }
+    if (!fs.existsSync(ACTIVE)) fs.writeFileSync(ACTIVE, DEFAULT_DIR + '\n');
+  },
+  unconfigure(st) {
+    const dirs = new Set([...Object.keys(st.dirs || {}), ...registry().map((r) => path.resolve(r.dir))]);
+    for (const d of dirs) say(`  ${d}: ${unconfigureDir(d, st)}`);
+  },
+  status() { // prints the account lines, returns whether any account is configured
+    const active = fs.existsSync(ACTIVE) ? fs.readFileSync(ACTIVE, 'utf8').trim() : DEFAULT_DIR;
+    let any = false;
+    for (const r of registry()) {
+      let s = {}; try { s = readSettings(r.dir); } catch { /* broken */ }
+      const ok = s.env?.OTEL_EXPORTER_OTLP_ENDPOINT === ENV.OTEL_EXPORTER_OTLP_ENDPOINT; any = any || ok;
+      say(`  ${sameDir(r.dir, active) ? '●' : ' '} ${r.label.padEnd(14)} ${r.dir}  ${ok ? 'configured' : 'not configured'}${isOurStatusLine(s.statusLine) ? ', limits' : ''}`);
+    }
+    return any;
+  },
+};
+
+// ---------------------------------------------------------------- Other agents (opt-in)
+// Each agent: { label, found(), configure(st) → { ok, msg, hint? }, unconfigure(st) → msg|null, status(st) → string }.
+// What was added is recorded in st.agents[<name>], so uninstall removes exactly that.
+const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
+const backup = (f) => { const b = `${f}.bak-agent-tiles-${stamp()}`; fs.copyFileSync(f, b); return b; };
+function onPath(bin) {
+  for (const d of (process.env.PATH || '').split(path.delimiter)) {
+    const f = path.join(d || '.', bin);
+    try { fs.accessSync(f, fs.constants.X_OK); if (fs.statSync(f).isFile()) return f; } catch { /* next */ }
+  }
+  return null;
+}
+const isDir = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
+const readUtf8 = (f) => new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(f)); // throws on unreadable or binary content
+
+// Codex: managed block at the end of $CODEX_HOME/config.toml (no TOML parser; foreign [otel] → skip unless --force).
+const codexHome = () => process.env.CODEX_HOME || path.join(HOME, '.codex');
+const CX_START = '# >>> tessera (agent-tiles): Codex telemetry >>>';
+const CX_END = '# <<< tessera (agent-tiles): Codex telemetry <<<';
+const CX_OFF = '# [tessera-disabled] '; // prefix for foreign [otel] lines commented out with --force (restored on uninstall)
+const codexBlock = () => `${CX_START}
+# Sends Codex logs (including prompts, tool results and responses) to the local tessera dashboard.
+# Remove with: node ~/.claude-agent-tiles/app/setup.js uninstall --codex
+[otel]
+exporter = { otlp-http = { endpoint = "http://127.0.0.1:${PORT}/v1/logs", protocol = "json" } }
+log_user_prompt = true
+log_agent_responses = true
+${CX_END}
+`;
+function stripCodexBlock(txt, sep) { // → text without our block (and the separator we added before it)
+  const i = txt.indexOf(CX_START); if (i < 0) return txt;
+  const j = txt.indexOf(CX_END, i); if (j < 0) return txt;
+  let end = j + CX_END.length; if (txt[end] === '\n') end++;
+  let start = i;
+  if (sep != null) { if (txt.slice(0, i).endsWith(sep)) start = i - sep.length; } else if (txt.slice(0, i).endsWith('\n\n')) start = i - 1;
+  return txt.slice(0, start) + txt.slice(end);
+}
+const OTEL_TABLE = /^\s*\[\[?\s*["']?otel["']?\s*[\].]/; // [otel], [otel.x], ["otel"], [[otel...]]
+const OTEL_KEY = /^\s*["']?otel["']?\s*[.=]/;            // otel = {...} / otel.x = ...
+function foreignOtel(txt) { return txt.split('\n').filter((l) => OTEL_TABLE.test(l) || OTEL_KEY.test(l)); }
+function disableOtelTables(txt) { // comments out every [otel...] table (header up to the next table header)
+  let inOtel = false;
+  return txt.split('\n').map((l) => {
+    if (/^\s*\[/.test(l)) inOtel = OTEL_TABLE.test(l);
+    return inOtel && l.trim() ? CX_OFF + l : l;
+  }).join('\n');
+}
+const enableOtelTables = (txt) => txt.split('\n').map((l) => (l.startsWith(CX_OFF) ? l.slice(CX_OFF.length) : l)).join('\n');
+function codexValidate(content) { // asks the installed codex to load the config (no session, no network); null = ok or no codex
+  const bin = onPath('codex'); if (!bin) return null;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tessera-codex-check-'));
+  try {
+    fs.writeFileSync(path.join(tmp, 'config.toml'), content, { mode: 0o600 });
+    execFileSync(bin, ['features', 'list'], { env: { ...process.env, CODEX_HOME: tmp }, stdio: 'pipe', timeout: 20000 });
+    return null;
+  } catch (e) {
+    return ((e.stderr || '').toString().trim().split('\n').filter(Boolean).slice(0, 4).join(' / ') || e.message).replace(/\s+/g, ' ');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+const codex = {
+  label: 'Codex',
+  file: () => path.join(codexHome(), 'config.toml'),
+  found: () => !!onPath('codex') || isDir(codexHome()),
+  configured() { try { return readUtf8(this.file()).includes(codexBlock()); } catch { return false; } },
+  configure(st) {
+    const f = this.file(); const prev = st.agents.codex || {};
+    let txt = '';
+    if (fs.existsSync(f)) { try { txt = readUtf8(f); } catch (e) { return { ok: false, msg: `${f} cannot be read as text (${e.message}) – left unchanged` }; } }
+    const base = stripCodexBlock(txt, prev.sep);
+    if (fs.existsSync(f)) { const err = codexValidate(base); if (err) return { ok: false, msg: `${f} is not valid for codex (${err}) – left unchanged` }; }
+    const foreign = foreignOtel(base);
+    let body = base; let disabled = !!prev.disabled;
+    if (foreign.length) {
+      const setting = foreign[0].trim();
+      if (!FORCE) return { ok: false, msg: `skipped – ${f} already configures telemetry (${setting}). Use --force to replace it.` };
+      if (foreign.some((l) => OTEL_KEY.test(l))) return { ok: false, msg: `skipped – ${f} sets "${setting}" outside an [otel] table, which setup cannot disable safely, even with --force. Remove it by hand and run install --codex again.` };
+      body = disableOtelTables(base); disabled = true;
+    }
+    const sep = !body ? '' : body.endsWith('\n') ? '\n' : '\n\n';
+    const out = body + sep + codexBlock();
+    const err = codexValidate(out); if (err) return { ok: false, msg: `codex rejects the new config (${err}) – ${f} left unchanged` };
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const bak = fs.existsSync(f) ? backup(f) : null;
+    fs.writeFileSync(f, out);
+    st.agents.codex = { file: f, sep, disabled, created: prev.created ?? !bak, backup: bak || prev.backup || null };
+    return { ok: true, msg: `[otel] block written to ${f}` + (body !== base ? ` (your own [otel] settings were commented out with "${CX_OFF.trim()}"; uninstall restores them)` : ''),
+             hint: 'Codex reads config.toml only at startup: restart running Codex sessions (codex resume --last).' };
+  },
+  unconfigure(st) {
+    const info = st.agents.codex || {}; const f = info.file || this.file();
+    if (!fs.existsSync(f)) return st.agents.codex ? `${f} no longer exists` : null;
+    let txt; try { txt = readUtf8(f); } catch (e) { return `${f} cannot be read (${e.message}) – left unchanged`; }
+    let out = stripCodexBlock(txt, info.sep);
+    if (info.disabled) out = enableOtelTables(out);
+    if (out === txt) return st.agents.codex ? `nothing to remove in ${f}` : null;
+    if (!out && info.created) { fs.rmSync(f); return `${f} removed (setup had created it)`; }
+    backup(f); fs.writeFileSync(f, out);
+    return `[otel] block removed from ${f}` + (info.disabled ? ', your own [otel] settings re-enabled' : '');
+  },
+  status() { return !this.found() ? null : this.configured() ? `configured for tessera (${this.file()})` : 'installed, not configured (node setup.js install --codex)'; },
+};
+
+// opencode: telemetry is switched on by OTEL_EXPORTER_OTLP_ENDPOINT in the environment of its background service.
+// The documented place for that is the "env" map of the service config (what `opencode service set env` writes).
+// The regular opencode.json/.jsonc is not touched.
+const opencodeDir = () => process.env.OPENCODE_CONFIG_DIR || path.join(process.env.XDG_CONFIG_HOME || path.join(HOME, '.config'), 'opencode');
+const OC_KEY = 'OTEL_EXPORTER_OTLP_ENDPOINT';
+const opencode = {
+  label: 'opencode',
+  file: () => path.join(opencodeDir(), 'service.json'),
+  found: () => !!onPath('opencode') || isDir(opencodeDir()),
+  configured() { const o = readJson(this.file(), null); return o?.env?.[OC_KEY] === `http://127.0.0.1:${PORT}`; },
+  configure(st) {
+    const f = this.file(); const prev = st.agents.opencode; const ours = `http://127.0.0.1:${PORT}`;
+    const existed = fs.existsSync(f);
+    let raw = '', obj = {};
+    if (existed) {
+      try { raw = readUtf8(f); obj = raw.trim() ? JSON.parse(raw) : {}; } catch (e) { return { ok: false, msg: `${f} is not valid JSON (${e.message}) – left unchanged` }; }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj) || (obj.env != null && (typeof obj.env !== 'object' || Array.isArray(obj.env)))) return { ok: false, msg: `${f} has an unexpected structure – left unchanged` };
+    }
+    const cur = obj.env?.[OC_KEY]; const hadEnv = obj.env != null;
+    const wasOurs = prev && cur === prev.value;
+    if (cur != null && cur !== ours && !wasOurs && !FORCE) return { ok: false, msg: `skipped – ${f} already sets ${OC_KEY}=${cur}. Use --force to replace it.` };
+    const hint = 'opencode reads this when its background service starts: run  opencode service restart  (sessions started with --standalone need ' + OC_KEY + '=' + ours + ' in their own environment).';
+    if (cur === ours && prev) { st.agents.opencode = { ...prev, value: ours }; return { ok: true, msg: `already configured (${f})`, hint }; }
+    obj.env = { ...(obj.env || {}), [OC_KEY]: ours };
+    const out = JSON.stringify(obj, null, 2) + '\n';
+    const bak = existed ? backup(f) : null;
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, out, { mode: 0o600 });
+    // the very first state wins: it describes the file as it was before setup touched it
+    st.agents.opencode = prev ? { ...prev, value: ours, written: out } : { file: f, existed, hadEnv, prevValue: cur ?? null, value: ours, backup: bak, written: out };
+    return { ok: true, msg: `${OC_KEY} added to the service env in ${f}` + (cur != null && cur !== ours && !wasOurs ? ` (replaced ${cur}; uninstall restores it)` : ''), hint };
+  },
+  unconfigure(st) {
+    const info = st.agents.opencode; const f = info?.file || this.file();
+    if (!fs.existsSync(f)) return info ? `${f} no longer exists` : null;
+    let raw; try { raw = readUtf8(f); } catch (e) { return `${f} cannot be read (${e.message}) – left unchanged`; }
+    if (info && raw === info.written) { // untouched since we wrote it → restore the original bytes
+      if (!info.existed) { fs.rmSync(f); return `${f} removed (setup had created it)`; }
+      if (info.backup && fs.existsSync(info.backup)) { fs.copyFileSync(info.backup, f); return `${f} restored from ${info.backup}`; }
+    }
+    let obj; try { obj = JSON.parse(raw); } catch (e) { return `${f} is not valid JSON (${e.message}) – left unchanged`; }
+    const ours = info?.value || `http://127.0.0.1:${PORT}`;
+    if (obj?.env?.[OC_KEY] !== ours) return info ? `${OC_KEY} in ${f} was changed since install – left unchanged` : null;
+    backup(f);
+    if (info?.prevValue != null) obj.env[OC_KEY] = info.prevValue; else delete obj.env[OC_KEY];
+    if (!Object.keys(obj.env).length && !info?.hadEnv) delete obj.env;
+    fs.writeFileSync(f, JSON.stringify(obj, null, 2) + '\n');
+    return `${OC_KEY} ${info?.prevValue != null ? 'restored' : 'removed'} in ${f}`;
+  },
+  status() { return !this.found() ? null : this.configured() ? `configured for tessera (${this.file()})` : 'installed, not configured (node setup.js install --opencode)'; },
+};
+
+// pi: nothing to write – tessera reads its session files. --pi only records that pi is enabled.
+const piDir = () => process.env.PI_CODING_AGENT_DIR || path.join(HOME, '.pi', 'agent');
+const piSessions = () => process.env.PI_CODING_AGENT_SESSION_DIR || path.join(piDir(), 'sessions');
+const pi = {
+  label: 'pi',
+  found: () => !!onPath('pi') || isDir(piDir()),
+  configure(st) {
+    st.agents.pi = { enabled: true };
+    return { ok: true, msg: `enabled – sessions are read from ${piSessions()}${isDir(piSessions()) ? '' : ' (does not exist yet)'}`, hint: 'pi needs no restart: new session entries appear within seconds.' };
+  },
+  unconfigure(st) { if (!st.agents.pi) return null; delete st.agents.pi; return 'disabled (nothing was written)'; },
+  status(st) { return !this.found() ? null : st.agents.pi ? `enabled (reads ${piSessions()})` : 'installed, not enabled (node setup.js install --pi)'; },
+};
+const AGENTS = { codex, opencode, pi };
+
+function configureAgents(st) { // → restart hints
+  const hints = [];
+  for (const name of SELECTED) {
+    const a = AGENTS[name];
+    if (!a.found()) { say(`  ⚠ ${a.label.padEnd(9)} not found (no "${name}" on PATH and no config dir) – skipped`); continue; }
+    let res; try { res = a.configure(st); } catch (e) { res = { ok: false, msg: e.message }; }
+    say(`  ${res.ok ? '✓' : '⚠'} ${a.label.padEnd(9)} ${res.msg}`);
+    if (res.ok && res.hint) hints.push(`${a.label}: ${res.hint}`);
+  }
+  return hints;
+}
+function unconfigureAgents(st, names) {
+  for (const name of names) {
+    let msg; try { msg = AGENTS[name].unconfigure(st); } catch (e) { msg = e.message; }
+    delete st.agents[name];
+    if (msg) say(`  ${AGENTS[name].label}: ${msg}`);
+  }
+}
+async function sessionsSeen() { // { agent: lastSeen } from the running dashboard, or null if it isn't running
+  try {
+    const r = await fetch(`http://127.0.0.1:${PORT}/api/state`, { signal: AbortSignal.timeout(1500) });
+    if (!r.ok) return null;
+    const out = {};
+    for (const s of (await r.json()).sessions || []) { const a = s.agent || 'claude'; out[a] = Math.max(out[a] || 0, s.lastSeen || 0); }
+    return out;
+  } catch { return null; }
+}
+const ago = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 120 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+
 // ---------------------------------------------------------------- Autostart per OS
 const plistPath = path.join(HOME, 'Library', 'LaunchAgents', LABEL + '.plist');
 const unitPath = path.join(HOME, '.config', 'systemd', 'user', 'claude-agent-tiles.service');
@@ -316,22 +549,25 @@ async function install() {
     const src = path.join(__dirname, f), dst = path.join(APP, f);
     if (!sameDir(src, dst)) fs.copyFileSync(src, dst);
   }
+  for (const d of ['adapters', 'lib']) { // source adapters and their helpers (whole folders, replaced on every install)
+    const src = path.join(__dirname, d), dst = path.join(APP, d);
+    if (sameDir(src, dst)) continue;
+    fs.rmSync(dst, { recursive: true, force: true });
+    if (fs.existsSync(src)) fs.cpSync(src, dst, { recursive: true });
+  }
 
   say('2. Configure accounts (config dirs)');
-  addToRegistry(discoverDirs());
-  if (process.env.CLAUDE_CONFIG_DIR) addToRegistry([process.env.CLAUDE_CONFIG_DIR]);
-  for (const r of registry()) {
-    let res; try { res = configureDir(r.dir, st); } catch (e) { res = { ok: false, msg: e.message }; }
-    say(`  ${res.ok ? '✓' : '⚠'} ${r.label.padEnd(14)} ${r.dir} – ${res.msg}`);
-  }
-  if (!fs.existsSync(ACTIVE)) fs.writeFileSync(ACTIVE, DEFAULT_DIR + '\n');
+  claude.configure(st);
 
-  say('3. Account switching');
+  let n = 3; const hints = [];
+  if (SELECTED.length) { say(`${n++}. Other agents`); hints.push(...configureAgents(st)); }
+
+  say(`${n++}. Account switching`);
   if (!NO_SHELL) st.rcFiles = installShell();
 
   saveState(st);
 
-  say('4. Start dashboard');
+  say(`${n++}. Start dashboard`);
   if (await healthy()) { stopDetached(); await new Promise((r) => setTimeout(r, 500)); }
   let managedSvc = false;
   if (AUTOSTART) managedSvc = installAutostart();
@@ -346,18 +582,27 @@ async function install() {
     (settings are only read at startup).
   • Open a new terminal (or  source ~/.zshrc ) so account switching takes effect.
   • Add more accounts in the dashboard (account menu, top right).
+${hints.map((h) => `  • ${h}\n`).join('')}  • Codex, opencode and pi are optional: node setup.js install --codex | --opencode | --pi | --all-agents
 `);
 }
 
 async function uninstall() {
   const st = loadState();
+  if (SELECTED.length) { // only the selected agents; dashboard and Claude Code stay
+    say('Remove the dashboard configuration of: ' + SELECTED.map((a) => AGENTS[a].label).join(', '));
+    unconfigureAgents(st, SELECTED);
+    saveState(st);
+    say('\n✓ Done. Restart running sessions of these agents so they stop sending data.');
+    return;
+  }
   say('1. Stop autostart and dashboard');
   removeAutostart(); stopDetached();
   say('2. Restore account dirs');
-  const dirs = new Set([...Object.keys(st.dirs || {}), ...registry().map((r) => path.resolve(r.dir))]);
-  for (const d of dirs) say(`  ${d}: ${unconfigureDir(d, st)}`);
+  claude.unconfigure(st);
   say('3. Remove shell function');
   removeShell(st.rcFiles);
+  const others = OTHER_AGENTS.filter((a) => st.agents[a] || (a === 'codex' && codex.configured()) || (a === 'opencode' && opencode.configured()));
+  if (others.length) { say('4. Other agents'); unconfigureAgents(st, others); }
   fs.rmSync(APP, { recursive: true, force: true });
   for (const f of [STATE, ACCOUNTS, ACTIVE]) fs.rmSync(f, { force: true });
   say('\n✓ Removed. The account dirs themselves (with their logins) are kept. Open a new terminal so "claude" starts normally again.');
@@ -368,12 +613,15 @@ async function status() {
   say(`Dashboard:   ${(await healthy()) ? 'running – http://localhost:' + PORT : 'not running'}`);
   say(`Autostart:   ${fs.existsSync(plistPath) ? 'launchd' : fs.existsSync(unitPath) ? 'systemd --user' : fs.existsSync(winStartup) ? 'Windows Startup' : 'none'}`);
   say(`Shell:       ${(st.rcFiles || []).filter((f) => fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes(RC_START)).join(', ') || 'no function installed'}`);
-  const active = fs.existsSync(ACTIVE) ? fs.readFileSync(ACTIVE, 'utf8').trim() : DEFAULT_DIR;
   say('Accounts:');
-  for (const r of registry()) {
-    let s = {}; try { s = readSettings(r.dir); } catch { /* broken */ }
-    const ok = s.env?.OTEL_EXPORTER_OTLP_ENDPOINT === ENV.OTEL_EXPORTER_OTLP_ENDPOINT;
-    say(`  ${sameDir(r.dir, active) ? '●' : ' '} ${r.label.padEnd(14)} ${r.dir}  ${ok ? 'configured' : 'not configured'}${isOurStatusLine(s.statusLine) ? ', limits' : ''}`);
+  const claudeOk = claude.status();
+  const seen = await sessionsSeen();
+  const seenText = (a) => (!seen ? 'dashboard not running' : seen[a] ? `sessions seen, last ${ago(seen[a])}` : 'no sessions seen');
+  say('Agents:');
+  say(`  ${'Claude Code'.padEnd(12)} ${claudeOk ? 'configured for tessera (see Accounts)' : 'not configured'} · ${seenText('claude')}`);
+  for (const [name, a] of Object.entries(AGENTS)) {
+    const s = a.status(st);
+    say(`  ${a.label.padEnd(12)} ${s ? `${s} · ${seenText(name)}` : `not found (no "${name}" on PATH, no config dir)`}`);
   }
   say(`Log:         ${LOG}`);
 }
@@ -399,5 +647,5 @@ function configure() {
 
 const cmds = { install, uninstall, status, use, configure };
 Promise.resolve()
-  .then(cmds[cmd] || (() => say('Usage: node setup.js install | uninstall | status | use <account> | configure <dir>\n        [--no-autostart] [--no-statusline] [--no-shell] [--force]')))
+  .then(cmds[cmd] || (() => say('Usage: node setup.js install | uninstall | status | use <account> | configure <dir>\n        [--no-autostart] [--no-statusline] [--no-shell] [--force]\n        [--codex] [--opencode] [--pi] [--all-agents]   (install and uninstall; other agents are opt-in)')))
   .catch((e) => die(e.stack || e.message));

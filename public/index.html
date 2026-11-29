@@ -64,6 +64,7 @@
   .lim.mid .pc { color: var(--warn); } .lim.hi .pc { color: var(--err); }
   .lim .rs { color: var(--fg-3); font-size: 11.5px; }
   .lim.stale, .lim.none { opacity: .55; }
+  .reached { color: var(--err); font-size: 11.5px; font-weight: 600; }
   .acct { display: flex; align-items: center; gap: 7px; padding: 3px 10px 3px 8px; border: 1px solid var(--line-2); border-radius: 999px; max-width: 320px; cursor: default; }
   .acct .av { width: 18px; height: 18px; border-radius: 50%; background: var(--acc); color: #1a1410; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; flex: none; }
   .acct .em { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -322,6 +323,10 @@
     <div class="brand"><img class="logo" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 128 128%22%3E%3Crect x=%224%22 y=%224%22 width=%22120%22 height=%22120%22 rx=%2228%22 fill=%22%2315181d%22/%3E%3Crect x=%2218%22 y=%2218%22 width=%2243%22 height=%2243%22 rx=%228%22 fill=%22%23d98a5f%22/%3E%3Crect x=%2267%22 y=%2218%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%235fcf8f%22/%3E%3Crect x=%2267%22 y=%2242.5%22 width=%2218.5%22 height=%2218.5%22 rx=%226%22 fill=%22%233a414d%22/%3E%3Crect x=%2291.5%22 y=%2242.5%22 width=%2218.5%22 height=%2243%22 rx=%226%22 fill=%22%239cc3ff%22/%3E%3Crect x=%2218%22 y=%2267%22 width=%2218.5%22 height=%2243%22 rx=%226%22 fill=%22%233a414d%22/%3E%3Crect x=%2242.5%22 y=%2267%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%23c8a6ff%22/%3E%3Crect x=%2242.5%22 y=%2291.5%22 width=%2218.5%22 height=%2218.5%22 rx=%226%22 fill=%22%235fcf8f%22/%3E%3Crect x=%2267%22 y=%2291.5%22 width=%2243%22 height=%2218.5%22 rx=%226%22 fill=%22%233a414d%22/%3E%3C/svg%3E" alt="">tessera<span class="conn" id="conn" title="Connection to the dashboard server"></span></div>
     <div class="kpis" id="kpis"></div>
     <div class="top-right">
+      <div class="lim none" id="limC5" style="display:none"></div>
+      <div class="lim none" id="limC7" style="display:none"></div>
+      <div class="lim none" id="limCx" style="display:none"></div>
+      <span class="reached" id="limCr" style="display:none"></span>
       <div class="lim none" id="lim5"></div>
       <div class="lim none" id="lim7"></div>
       <div class="acct off" id="acct" role="button" tabindex="0"></div>
@@ -448,6 +453,7 @@ function applyMeta(d) {
   if (d.runs) S.runs = new Map(d.runs.map((r) => [r.key, r]));
   if (d.stats) S.stats = d.stats;
   if (d.accounts) S.accounts = d.accounts;
+  if (d.agentLimits) S.agentLimits = d.agentLimits;
 }
 let es = null;
 function connect() {
@@ -1068,7 +1074,36 @@ const PLAN = { max: 'Max', pro: 'Pro', team: 'Team', enterprise: 'Enterprise', f
 const planName = (a) => (a?.auth?.plan ? (PLAN[String(a.auth.plan).toLowerCase()] || a.auth.plan) : null);
 const accName = (a) => a ? (a.label || 'Account') : 'Account';
 
+// An agent is started while it has a session that is not ended
+const agentStarted = (agent) => { for (const s of S.sessions.values()) if ((s.agent || 'claude') === agent && sessStatus(s).cls !== 'ended') return true; return false; };
+const winLabel = (m) => (m ? (m % 1440 === 0 ? m / 1440 + ' d' : m % 60 === 0 ? m / 60 + ' h' : m + ' min') : '?');
+function renderCodexLimits() {
+  const C = S.agentLimits && S.agentLimits.codex;
+  const show = !!C && agentStarted('codex');
+  const els = ['limC5', 'limC7', 'limCx', 'limCr'].map($);
+  if (!show) { els.forEach((e) => { e.style.display = 'none'; }); return; }
+  const extra = C.extra && C.extra[0];
+  const info = '\nCodex' + (C.plan ? ' · plan ' + C.plan : '');
+  const put = (el, label, w, ms) => {
+    const p = limParts(label, w, ms, C.at);
+    el.style.display = '';
+    if (el.className !== p.cls) el.className = p.cls;
+    if (el.innerHTML !== p.html) el.innerHTML = p.html;
+    el.title = p.tip.replace(/^No data yet\..*$/, 'No data yet.') + info;
+  };
+  put($('limC5'), 'Codex 5 h', C.fiveHour, 5 * 3600000);
+  put($('limC7'), 'Codex Week', C.sevenDay, 7 * 24 * 3600000);
+  if (extra) put($('limCx'), 'Codex ' + winLabel(extra.minutes), extra, extra.minutes ? extra.minutes * 60000 : null); else $('limCx').style.display = 'none';
+  const r = $('limCr');
+  if (C.reached) { r.style.display = ''; r.textContent = 'limit reached: ' + C.reached.replace(/_/g, ' '); r.title = 'Codex reports its limit as reached'; }
+  else r.style.display = 'none';
+}
 function renderLimits() {
+  renderCodexLimits();
+  const claudeStarted = agentStarted('claude');
+  ['lim5', 'lim7'].forEach((id) => { if (!claudeStarted) $(id).style.display = 'none'; });
+  if (!claudeStarted) return;
+  $('lim5').style.display = '';
   const a = activeAccount(); const L = a?.limits || {};
   if (L.spend && !L.fiveHour && !L.sevenDay) {
     const sp = L.spend;

@@ -137,6 +137,55 @@
   .sh .info i { color: var(--fg-2); font-style: normal; }
   .sh .car { color: var(--fg-3); width: 12px; flex: none; }
   .sb { padding: 2px 12px 12px; }
+  .sh .pn { display: none; font-weight: 650; }
+  /* "All" tab: one column per session – main agent on top, its subagents stacked below */
+  /* The page doesn't scroll there: columns sit side by side (horizontal scroll), each column scrolls on its own */
+  body:has(> main.cols) { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  body:has(> main.cols) > header { flex: none; }
+  main.cols { flex: 1; min-height: 0; display: flex; gap: 16px; align-items: flex-start; overflow-x: auto; overflow-y: hidden; padding-bottom: 14px; scrollbar-width: thin; }
+  main.cols .proj, main.cols .proj > .ss { display: contents; }
+  main.cols .proj > h1 { display: none; }
+  main.cols .sess { margin: 0; flex: 0 0 var(--colw); min-width: 0; max-height: 100%; display: flex; flex-direction: column; }
+  main.cols .sh { flex: none; }
+  main.cols .sb { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+  main.cols .sh .pn { display: inline; }
+  main.cols .sh .info { min-width: 0; flex-basis: 100%; order: 1; }
+  main.cols .sh .tcl { margin-left: auto; }
+  main.cols > .empty { margin: 60px auto; }
+  .sh .undis, .sh .clrdone { flex: none; }
+  .sh .clrdone { color: var(--ok); }
+  /* Finished subagent: only its final result remains; ✕ removes the tile */
+  .th .x { display: none; flex: none; width: 18px; height: 18px; margin: -2px -4px -2px 0; border: 0; border-radius: 4px; background: transparent; color: var(--fg-3); cursor: pointer; place-items: center; font-size: 11px; padding: 0; }
+  .th .x:hover { color: var(--err); background: var(--line); }
+  .tile.done:not(.main) .th .x { display: grid; }
+  .res { display: none; }
+  .tile.done .prompt, .tile.done .feed-wrap { display: none; }
+  .tile.done .res { display: block; flex: 1; min-height: 0; overflow-y: auto; padding: 7px 10px 10px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; color: var(--fg); scrollbar-width: thin; }
+  .tile.done.collapsed .res { display: none; }
+  .res .rl { display: block; color: var(--ok); font-size: 10.5px; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 3px; white-space: normal; }
+  .res .rl.none { color: var(--fg-3); }
+  .tile.done:not(.main):not(.err) { border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
+  .tile.done .dot { background: var(--ok); opacity: .6; animation: none; }
+  /* Activity row: what the agent is doing right now, also between events (running tool, sleep, waiting, thinking) */
+  .tile.st-tool { --sc: var(--ok); } .tile.st-think { --sc: var(--text); } .tile.st-sleep { --sc: var(--user); }
+  .tile.st-sub { --sc: var(--acc); } .tile.st-wait { --sc: var(--warn); } .tile.st-bg { --sc: var(--user); }
+  .act { display: none; position: relative; align-items: center; gap: 6px; margin-top: 5px; padding-bottom: 5px; font-size: 11.5px; }
+  .tile.has-act .act { display: flex; }
+  .tile.collapsed .act { display: none; }
+  .act .ai { flex: none; width: 12px; height: 12px; display: grid; place-items: center; color: var(--sc); font-size: 11px; line-height: 1; }
+  .act .al { flex: none; font-weight: 600; color: var(--sc); }
+  .act .ad { flex: 1; min-width: 0; color: var(--fg-2); font: 11px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .act .at { flex: none; color: var(--fg-2); font: 11px var(--mono); font-variant-numeric: tabular-nums; }
+  .act .ap { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 1px; background: var(--line); overflow: hidden; }
+  .act .ap i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 1px; background: var(--sc); }
+  .act:not(.det) .ap i { width: 35%; animation: indet 1.6s ease-in-out infinite; }
+  .tile.st-wait .act .ap i { animation: none; width: 100%; opacity: .6; }
+  @keyframes indet { from { left: -35%; } to { left: 100%; } }
+  .spin { width: 10px; height: 10px; border: 2px solid var(--sc); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .tile.has-act .dot { background: var(--sc); }
+  .tile.has-act:not(.main):not(.err) { border-color: color-mix(in srgb, var(--sc) 45%, var(--line)); }
+  @media (prefers-reduced-motion: reduce) { .spin, .act .ap i { animation: none !important; } }
   .sess.closed .sb { display: none; }
   .hint { color: var(--warn); font-size: 12px; padding: 4px 0 8px; }
   .runs { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 10px; color: var(--fg-3); font-size: 12px; }
@@ -303,7 +352,8 @@ const CFG_DEFAULTS = { theme: 'system', autoscroll: true, history: 80, outLines:
 const cfg = { ...CFG_DEFAULTS, ...store.get('cfg', {}) };
 const S = { sessions: new Map(), runs: new Map(), agents: new Map(), stats: {}, skew: 0, accounts: [], menuOpen: false, menuMsg: '', loginFor: null,
             proj: store.get('proj', null), filter: 'all', q: '', showMain: store.get('showMain', true), showEnded: store.get('showEnded', false),
-            closed: new Set(store.get('closed', [])), open: new Set(), size: store.get('size', ''), drag: null };
+            closed: new Set(store.get('closed', [])), open: new Set(), size: store.get('size', ''), drag: null,
+            dismissed: new Set(store.get('dismissed', [])) };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const nowSrv = () => Date.now() + S.skew;
@@ -313,7 +363,9 @@ function fmtTok(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (
 function fmtDur(ms) { ms = Math.max(0, ms); const s = Math.floor(ms / 1000); if (s < 60) return s + 's'; const m = Math.floor(s / 60); if (m < 60) return m + 'm ' + (s % 60) + 's'; return Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; }
 function fmtMs(ms) { if (ms == null) return ''; return ms < 1000 ? ms + 'ms' : (ms / 1000).toFixed(1) + 's'; }
 function clock(ts) { return new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
-const isActive = (a) => nowSrv() - a.lastSeen < ACTIVE_MS;
+// Active = recent events, or something is demonstrably in progress (running tool, sleep, subagents, model thinking)
+const BUSY = new Set(['tool', 'sleep', 'sub', 'think', 'bg']);
+const isActive = (a) => nowSrv() - a.lastSeen < ACTIVE_MS || BUSY.has(agentActivity(a)?.k);
 
 // ------------------------------------------------------------ Sessions & projects
 const WAIT = { 'permission prompt': 'permission', 'input needed': 'input', 'sandbox request': 'sandbox approval', 'worker request': 'worker request', 'dialog open': 'dialog open' };
@@ -389,7 +441,96 @@ function keyed(parent, sel, key, make) {
 }
 function removeStale(parent, sel, keep) { for (const el of parent.querySelectorAll(`:scope > ${sel}`)) if (!keep.has(el.dataset.k)) el.remove(); }
 
+// A subagent is finished when it handed its result back (workflow agents: SubagentHandback / StructuredOutput),
+// Claude Code reported it completed, its session ended, or it has been quiet for a while after a final text reply.
+const RESULT_TOOLS = /^(SubagentHandback|StructuredOutput)$/;
+const DONE_IDLE_MS = 60000;
+function agentDone(a) {
+  if (a.isMain) return false;
+  if (a.feed.some((e) => (e.t === 'tool' && RESULT_TOOLS.test(e.name) && e.ok !== false) || (e.t === 'note' && e.text?.startsWith('Subagent finished')))) return true;
+  const s = S.sessions.get(a.sessionId); if (s && sessStatus(s).cls === 'ended') return true;
+  return nowSrv() - a.lastSeen > DONE_IDLE_MS && a.feed[a.feed.length - 1]?.t === 'text' && !bgWait(a);
+}
+// Final result from a feed: the handed-back message, else the last text reply
+function resultOf(feed) {
+  for (let i = feed.length - 1; i >= 0; i--) {
+    const e = feed[i]; if (e.t !== 'tool' || !RESULT_TOOLS.test(e.name) || !e.input) continue;
+    const m = e.input.message ?? e.input.result ?? e.input; return typeof m === 'string' ? m : JSON.stringify(m, null, 2);
+  }
+  for (let i = feed.length - 1; i >= 0; i--) if (feed[i].t === 'text' && feed[i].text) return feed[i].text;
+  return null;
+}
+// Tool calls without a result yet. One counts as abandoned once the agent talked again afterwards
+// (interrupted / never reported), or the main agent's session is ready again.
+function pendingTools(a, s, st) {
+  if (a.isMain && s?.live && st.cls === 'idle') return []; // Claude Code itself says the session is ready
+  // While a tool runs in the foreground nothing newer happens; calls of one response share their start time
+  let last = 0; for (const e of a.feed) if (e.ts > last) last = e.ts;
+  return a.feed.filter((e) => e.t === 'tool' && e.ok == null && !(last > e.ts + 1500));
+}
+// Background work: Bash with run_in_background, or Monitor. They return at once and the agent waits until
+// the work reports back. It counts as waiting while nothing but short replies followed the launch.
+// (The live stream carries no tool input: the server flags bg; without it a sleep that returned at once was backgrounded.)
+const isBgLaunch = (e) => e.t === 'tool' && e.ok !== false && (e.bg === true || e.input?.run_in_background === true || e.name === 'Monitor' ||
+  (/^(Bash|PowerShell)$/.test(e.name || '') && e.ok === true && e.ms != null && e.ms < 2000 && sleepMs(e) > e.ms + 1000));
+function bgWait(a) {
+  const f = a.feed; let i = f.length - 1;
+  while (i >= 0 && !isBgLaunch(f[i])) i--;
+  if (i < 0) return null;
+  const L = f[i];
+  for (let j = i + 1; j < f.length; j++) {
+    const e = f[j];
+    if (e.t === 'user' || e.ts - L.ts > 30000) return null; // new prompt, or the agent woke up again later
+    if (e.t === 'tool' && e.name !== 'ToolSearch') return null; // handed back or kept working in the foreground
+  }
+  const burst = f.filter((e) => isBgLaunch(e) && e.ts <= L.ts && L.ts - e.ts < 30000);
+  return { launches: burst, sleeper: burst.find((e) => sleepMs(e)) || null };
+}
+function sleepMs(e) {
+  const m = String(e.input?.command || e.summary || '').match(/\bsleep\s+(\d+(?:\.\d+)?)([smhd]?)\b/);
+  const ms = m ? Number(m[1]) * ({ s: 1, m: 60, h: 3600, d: 86400 }[m[2]] || 1) * 1000 : 0;
+  return ms >= 3000 ? ms : 0;
+}
+const TOOL_LABEL = { Bash: 'running command', PowerShell: 'running command', WebFetch: 'waiting for the web', WebSearch: 'searching the web',
+  Monitor: 'monitoring', Read: 'reading', Grep: 'searching', Glob: 'searching', Edit: 'editing', Write: 'writing', NotebookEdit: 'editing' };
+// What the agent is doing right now: { k: tool|sleep|sub|think|wait, label, detail, since, total? } or null
+function agentActivity(a) {
+  if (agentDone(a)) return null;
+  const s = S.sessions.get(a.sessionId); const st = s ? sessStatus(s) : null;
+  if (st?.cls === 'ended') return null;
+  if (a.isMain && st?.cls === 'wait') return { k: 'wait', label: st.label, detail: '', since: a.lastSeen };
+  const pend = pendingTools(a, s, st);
+  if (pend.length) {
+    const subs = pend.filter((e) => /^(Agent|Task)$/.test(e.name || ''));
+    const own = pend.filter((e) => !subs.includes(e)).sort((x, y) => x.ts - y.ts);
+    if (!own.length) return { k: 'sub', label: subs.length > 1 ? `waiting for ${subs.length} subagents` : 'waiting for subagent',
+      detail: subs.length === 1 ? subs[0].summary || '' : '', since: Math.min(...subs.map((e) => e.ts)) };
+    const e = own[0]; const sl = sleepMs(e); const more = own.length - 1 + subs.length;
+    if (sl) return { k: 'sleep', label: 'sleeping', detail: e.summary || '', since: e.ts, total: sl, more };
+    return { k: 'tool', label: TOOL_LABEL[e.name] || 'running ' + (e.name || 'tool'), detail: e.summary || '', since: e.ts, more };
+  }
+  // No tool running: inside a turn the model is generating
+  const last = a.feed[a.feed.length - 1];
+  const inTurn = a.isMain && s?.live ? st.cls === 'busy' : !!last && last.t !== 'text' && last.t !== 'note';
+  if (inTurn && nowSrv() - a.lastSeen < 10 * 60000) return { k: 'think', label: 'thinking', detail: '', since: a.lastSeen };
+  const bg = bgWait(a);
+  if (bg) {
+    const e = bg.sleeper || bg.launches[0]; const n = bg.launches.length;
+    return { k: 'bg', label: n > 1 ? `waiting for ${n} background tasks` : 'waiting for background task', detail: e.summary || '',
+      since: e.ts, total: bg.sleeper ? sleepMs(bg.sleeper) : 0 };
+  }
+  // Nothing of its own going on, but its subagents are still at work
+  const kids = sessionAgents(a.sessionId).filter((x) => !x.isMain && (a.isMain ? !x.parentAgentId : x.parentAgentId === a.agentId) && !agentDone(x) && isActive(x));
+  if (kids.length) return { k: 'sub', label: kids.length > 1 ? `${kids.length} subagents at work` : '1 subagent at work', detail: '', since: Math.min(...kids.map((x) => x.firstSeen)) };
+  return null;
+}
+function dismiss(keys, on) {
+  for (const k of keys) on ? S.dismissed.add(k) : S.dismissed.delete(k);
+  store.set('dismissed', [...S.dismissed].slice(-1000)); render(true);
+}
+
 function agentVisible(a) {
+  if (S.dismissed.has(a.key)) return false;
   if (!S.showMain && a.isMain) return false;
   if (S.filter === 'active' && !isActive(a)) return false;
   if (S.filter === 'idle' && isActive(a)) return false;
@@ -408,6 +549,7 @@ function render(full, changed) {
   const main = $('main');
   if (!S.sessions.size) { main.innerHTML = emptyHtml(); tileCache.clear(); return; }
   if (main.querySelector(':scope > .empty')) main.innerHTML = '';
+  main.classList.toggle('cols', S.proj === '*');
 
   const shownProjs = S.proj === '*' ? projs : projs.filter((p) => p.key === S.proj);
   const keepP = new Set(); let prevP = null; const keepTiles = new Set();
@@ -419,15 +561,17 @@ function render(full, changed) {
     const pel = keyed(main, '.proj', p.key, () => { const e = document.createElement('section'); e.className = 'proj'; e.innerHTML = '<h1></h1><div class="ss"></div>'; return e; });
     place(main, pel, prevP); prevP = pel;
     const h1 = pel.querySelector('h1');
-    h1.style.display = S.proj === '*' ? '' : 'none';
+    h1.style.display = 'none'; // "All" shows the project name in each session column instead
     const h1html = `${esc(p.name)} <span>${esc(p.key === 'unknown' ? 'folder not determined yet' : p.key)}</span>`;
     if (h1.innerHTML !== h1html) h1.innerHTML = h1html;
     const ss = pel.querySelector('.ss'); const keepS = new Set(); let prevS = null;
     for (const s of sess) {
       keepS.add(s.id);
       const sel = keyed(ss, '.sess', s.id, () => { const e = document.createElement('section'); e.className = 'sess';
-        e.innerHTML = '<div class="sh"><span class="car"></span><span class="pill"></span><span class="sid"></span><span class="info"></span><button class="btn sm ghost tcl" title="Collapse / expand all tiles of this session">⊟</button></div><div class="sb"><div class="hint"></div><div class="gs"></div></div>';
+        e.innerHTML = '<div class="sh"><span class="car"></span><span class="pn"></span><span class="pill"></span><span class="sid"></span><span class="info"></span><button class="btn sm ghost clrdone" title="Remove all finished subagent tiles of this session"></button><button class="btn sm ghost undis" title="Show the removed subagent tiles of this session again"></button><button class="btn sm ghost tcl" title="Collapse / expand all tiles of this session">⊟</button></div><div class="sb"><div class="hint"></div><div class="gs"></div></div>';
         e.querySelector('.tcl').addEventListener('click', (ev) => { ev.stopPropagation(); collapseAll(e); });
+        e.querySelector('.undis').addEventListener('click', (ev) => { ev.stopPropagation(); dismiss(sessionAgents(e.dataset.k).map((a) => a.key), false); });
+        e.querySelector('.clrdone').addEventListener('click', (ev) => { ev.stopPropagation(); dismiss(sessionAgents(e.dataset.k).filter(agentDone).map((a) => a.key), true); });
         e.querySelector('.sh').addEventListener('click', () => toggleSession(e.dataset.k)); return e; });
       place(ss, sel, prevS); prevS = sel;
       renderSession(sel, s, full, changed, keepTiles);
@@ -451,8 +595,12 @@ function renderSession(el, s, full, changed, keepTiles) {
   el.classList.toggle('ended', st.cls === 'ended'); el.classList.toggle('closed', closed);
   const ags = sessionAgents(s.id);
   const act = ags.filter(isActive).length; const cost = ags.reduce((x, a) => x + a.cost, 0);
-  const pill = el.querySelector('.pill'); pill.className = 'pill ' + st.cls; pill.textContent = st.label;
+  // Quiet session whose agents are demonstrably busy (long tool, sleep, thinking) counts as working
+  const pst = st.cls === 'idle' && ags.some((a) => BUSY.has(agentActivity(a)?.k)) ? { cls: 'busy', label: 'working' } : st;
+  const pill = el.querySelector('.pill'); pill.className = 'pill ' + pst.cls; pill.textContent = pst.label;
   el.querySelector('.car').textContent = closed ? '▸' : '▾';
+  const pn = el.querySelector('.pn'); const pnt = s.projectName || 'Unassigned';
+  if (pn.textContent !== pnt) { pn.textContent = pnt; pn.title = s.projectKey || ''; }
   const nm = s.name || s.live?.name;
   el.querySelector('.sid').textContent = nm ? nm : 'Session ' + s.id.slice(0, 8);
   el.querySelector('.sid').title = 'Session-ID ' + s.id;
@@ -468,6 +616,10 @@ function renderSession(el, s, full, changed, keepTiles) {
   const hint = !s.telemetry ? 'No telemetry from this session. It was probably started before setup: quit it and continue with “claude -c” in the same folder.' : '';
   const he = el.querySelector('.hint'); he.textContent = hint; he.style.display = hint ? '' : 'none';
   el.querySelector('.tcl').style.display = closed ? 'none' : '';
+  const nDis = ags.filter((a) => S.dismissed.has(a.key)).length; const ud = el.querySelector('.undis');
+  const udt = nDis ? `↺ ${nDis} removed` : ''; if (ud.textContent !== udt) ud.textContent = udt; ud.style.display = nDis && !closed ? '' : 'none';
+  const nDone = ags.filter((a) => !S.dismissed.has(a.key) && agentDone(a)).length; const cd = el.querySelector('.clrdone');
+  const cdt = nDone ? `✓ clear ${nDone} finished` : ''; if (cd.textContent !== cdt) cd.textContent = cdt; cd.style.display = nDone && !closed ? '' : 'none';
   if (closed) return;
 
   const gs = el.querySelector('.gs');
@@ -486,6 +638,7 @@ function renderSession(el, s, full, changed, keepTiles) {
     grid.innerHTML = '<svg class="pipes" aria-hidden="true"></svg>';
     gs.appendChild(grid); gridRO.observe(grid);
   }
+  grid._col = S.proj === '*';
   let pt = grid.querySelector(':scope > svg.pipes');
   for (const a of visible) {
     keepTiles.add(a.key);
@@ -513,13 +666,17 @@ const tlOf = (k) => TL[k] || (TL[k] = {});
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function geom(grid) {
   const W = grid.clientWidth; const sz = SIZES[S.size] || SIZES[''];
-  const cols = DEF_W * Math.max(1, Math.floor((W + GAP) / (sz.tw + GAP)));
+  // Column mode ("All"): exactly one default tile per row, so tiles stack under the main agent
+  const cols = DEF_W * (grid._col ? 1 : Math.max(1, Math.floor((W + GAP) / (sz.tw + GAP))));
   return { W, cols, colW: (W - (cols - 1) * GAP) / cols };
 }
 const rectOf = (p, g) => ({ l: p.x * (g.colW + GAP), t: p.y * (ROW + GAP), w: p.w * g.colW + (p.w - 1) * GAP, h: p.h * ROW + (p.h - 1) * GAP });
 function tileDims(k, cols) {
   const t = TL[k] || {}; const d = SIZES[S.size] || SIZES[''];
-  return { w: Math.min(cols, Math.max(MIN_W, t.w || DEF_W)), h: t.c ? COLLAPSED_ROWS : Math.max(MIN_H, t.h || d.h) };
+  // Default heights: main agent full, subagents smaller, finished subagents (result only) smaller still
+  const done = tileCache.get(k)?.el.classList.contains('done'); const sub = S.agents.get(k)?.isMain === false;
+  const def = done ? Math.round(d.h * 0.6) : sub ? Math.round(d.h * 0.75) : d.h;
+  return { w: Math.min(cols, Math.max(MIN_W, t.w || DEF_W)), h: t.c ? COLLAPSED_ROWS : Math.max(MIN_H, t.h || def) };
 }
 // Moved/resized tiles keep their cell (pushed down on collision); all others take the first free
 // slot row by row, so new subagents fill the row next to the main agent before wrapping.
@@ -546,7 +703,9 @@ function layoutGrid(grid, animate = true) {
   const g = geom(grid); if (!g.W) return;
   grid._g = g;
   const tpl = `repeat(${g.cols}, minmax(0, 1fr))`; if (grid.style.gridTemplateColumns !== tpl) grid.style.gridTemplateColumns = tpl;
-  const items = grid._keys.map((k) => { const t = TL[k] || {}; return { key: k, ...tileDims(k, g.cols), pos: t.x != null ? { x: t.x, y: t.y } : null }; });
+  // Column mode ignores saved positions/widths (they belong to the project view) and keeps spawn order
+  const items = grid._keys.map((k) => { const t = TL[k] || {}; const d = tileDims(k, g.cols);
+    return grid._col ? { key: k, ...d, w: g.cols, pos: null } : { key: k, ...d, pos: t.x != null ? { x: t.x, y: t.y } : null }; });
   const L = pack(items, g.cols, S.drag?.grid === grid ? S.drag.pin : null); grid._L = L;
   const moves = [];
   for (const [k, p] of L) {
@@ -630,6 +789,7 @@ function snap(v, cands, tol) { let best = Math.round(v), bd = tol + 1e-9; for (c
 // Drag the header to move a tile, the corner handle to resize it; both snap to the raster.
 function tileGesture(ev, c, mode) {
   const grid = c.el.parentElement; if (!grid?._L || !grid._L.get(c.key)) return;
+  if (grid._col && mode === 'move') return; // fixed stack in the "All" columns; resizing changes the height only
   const sx = ev.clientX, sy = ev.clientY; let d = null; let ph = null;
   const begin = () => {
     const g = grid._g; const gr = grid.getBoundingClientRect(); const p = grid._L.get(c.key); const r = rectOf(p, g);
@@ -654,7 +814,7 @@ function tileGesture(ev, c, mode) {
       Object.assign(ph.style, { left: r.l + 'px', top: r.t + 'px', width: r.w + 'px', height: r.h + 'px' });
     } else {
       const r0 = rectOf(d.p0, g);
-      const nw = clamp(snap(d.pin.x + (lx - r0.l + GAP) / cw, d.xs, 1) - d.pin.x, Math.min(MIN_W, g.cols), g.cols - d.pin.x);
+      const nw = grid._col ? g.cols : clamp(snap(d.pin.x + (lx - r0.l + GAP) / cw, d.xs, 1) - d.pin.x, Math.min(MIN_W, g.cols), g.cols - d.pin.x);
       const nh = Math.max(MIN_H, snap(d.pin.y + (ly - r0.t + GAP) / ch, d.ys, 2) - d.pin.y);
       if (nw !== d.pin.w || nh !== d.pin.h) { d.pin.w = nw; d.pin.h = nh; layoutGrid(grid); }
     }
@@ -666,7 +826,9 @@ function tileGesture(ev, c, mode) {
   const end = () => {
     window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
     if (!d) return;
-    const p = grid._L.get(c.key); const t = tlOf(c.key); t.x = p.x; t.y = p.y; if (mode === 'size') { t.w = p.w; t.h = p.h; }
+    const p = grid._L.get(c.key); const t = tlOf(c.key);
+    if (grid._col) t.h = p.h; // don't overwrite the project view's position/width
+    else { t.x = p.x; t.y = p.y; if (mode === 'size') { t.w = p.w; t.h = p.h; } }
     saveTL(); S.drag = null; ph?.remove();
     c.el.classList.remove('dragging', 'resizing'); document.body.classList.remove('dragging', 'move', 'size');
     if (mode === 'move') {
@@ -681,11 +843,12 @@ function tileGesture(ev, c, mode) {
 const feedRO = new ResizeObserver((ents) => { if (!cfg.autoscroll) return; for (const e of ents) if (e.target._c?.stick) e.target.scrollTop = e.target.scrollHeight; });
 
 function buildTile(c, a) {
-  c.el.innerHTML = '<div class="th" title="Click: full feed · Drag: move"><div class="t1"><button class="cl" title="Collapse">▾</button><span class="dot"></span><div class="title"></div><div class="nums"></div></div><div class="meta"></div></div><div class="prompt"></div><div class="feed-wrap"><div class="feed"></div><button class="jump" title="Scroll to the newest entry">↓ latest</button></div><div class="rz" title="Drag to resize"></div>';
+  c.el.innerHTML = '<div class="th" title="Click: full feed · Drag: move"><div class="t1"><button class="cl" title="Collapse">▾</button><span class="dot"></span><div class="title"></div><div class="nums"></div><button class="x" title="Remove this tile (the session header can bring it back)">✕</button></div><div class="meta"></div><div class="act"><span class="ai"></span><span class="al"></span><span class="ad"></span><span class="at"></span><div class="ap"><i></i></div></div></div><div class="prompt"></div><div class="res"></div><div class="feed-wrap"><div class="feed"></div><button class="jump" title="Scroll to the newest entry">↓ latest</button></div><div class="rz" title="Drag to resize"></div>';
   const th = c.el.querySelector('.th');
-  th.addEventListener('click', (ev) => { if (c.dragged) { c.dragged = false; return; } if (!ev.target.closest('.cl')) openDetail(a.key); });
-  th.addEventListener('pointerdown', (ev) => { c.dragged = false; if (ev.button !== 0 || ev.target.closest('.cl')) return; ev.preventDefault(); tileGesture(ev, c, 'move'); });
+  th.addEventListener('click', (ev) => { if (c.dragged) { c.dragged = false; return; } if (!ev.target.closest('.cl, .x')) openDetail(a.key); });
+  th.addEventListener('pointerdown', (ev) => { c.dragged = false; if (ev.button !== 0 || ev.target.closest('.cl, .x')) return; ev.preventDefault(); tileGesture(ev, c, 'move'); });
   c.el.querySelector('.cl').addEventListener('click', (ev) => { ev.stopPropagation(); toggleCollapse(a.key); });
+  c.el.querySelector('.x').addEventListener('click', (ev) => { ev.stopPropagation(); dismiss([a.key], true); });
   c.el.querySelector('.rz').addEventListener('pointerdown', (ev) => { if (ev.button !== 0) return; ev.preventDefault(); ev.stopPropagation(); tileGesture(ev, c, 'size'); });
   const feed = c.el.querySelector('.feed');
   feed._c = c; feedRO.observe(feed);
@@ -710,6 +873,46 @@ function updateStatus(c, a) {
   setCollapsedUi(c);
   c.el.classList.toggle('active', isActive(a)); c.el.classList.toggle('err', a.errors > 0); c.el.classList.toggle('main', !!a.isMain);
   const m = c.el.querySelector('.meta'); const txt = metaText(a); if (m.textContent !== txt) m.textContent = txt;
+  const done = agentDone(a);
+  c.el.classList.toggle('done', done); // layoutGrid (after every renderSession) picks up the smaller default height
+  if (done) showResult(c, a);
+  showActivity(c, agentActivity(a));
+}
+const ACT_ICON = { tool: '<span class="spin"></span>', think: '<span class="spin"></span>', sleep: '☾', sub: '⇣', wait: '!', bg: '⧗' };
+function showActivity(c, act) {
+  const cls = act ? 'st-' + act.k : '';
+  if (c.stCls !== cls) { if (c.stCls) c.el.classList.remove(c.stCls); if (cls) c.el.classList.add(cls); c.stCls = cls; }
+  c.el.classList.toggle('has-act', !!act);
+  if (!act) return;
+  const box = c.el.querySelector('.act'); const n = nowSrv(); const el = (s) => box.querySelector(s);
+  if (el('.ai').innerHTML !== ACT_ICON[act.k]) el('.ai').innerHTML = ACT_ICON[act.k];
+  const lbl = act.label + (act.more ? ` +${act.more}` : ''); if (el('.al').textContent !== lbl) el('.al').textContent = lbl;
+  if (el('.ad').textContent !== act.detail) { el('.ad').textContent = act.detail; el('.ad').title = act.detail; }
+  const el2 = n - act.since; const t = act.total ? `${fmtDur(el2)} / ${fmtDur(act.total)}` : fmtDur(el2);
+  if (el('.at').textContent !== t) el('.at').textContent = t;
+  const w = act.total ? Math.min(100, el2 / act.total * 100).toFixed(1) + '%' : ''; if (el('.ap i').style.width !== w) el('.ap i').style.width = w;
+  box.classList.toggle('det', !!act.total); // determinate progress (known sleep duration)
+}
+// The live stream only carries a shortened tail, so the full result is fetched once per feed state
+function showResult(c, a) {
+  const box = c.el.querySelector('.res');
+  const paint = (txt, full) => {
+    const html = txt ? `<span class="rl">✓ Result${full ? '' : ' (loading …)'}</span>${esc(txt)}` : '<span class="rl none">Finished – no result text received</span>';
+    if (box.innerHTML !== html) box.innerHTML = html;
+  };
+  if (c.resultFor === a.feedLen) { paint(c.result, true); return; }
+  paint(resultOf(a.feed) ?? a.feed.findLast((e) => e.t === 'tool' && RESULT_TOOLS.test(e.name))?.summary?.replace(/^message=/, ''), false);
+  if (c.fetching === a.feedLen) return;
+  c.fetching = a.feedLen;
+  const q = '?key=' + encodeURIComponent(a.key);
+  (async () => {
+    // Full text from the subagent's transcript; fallback: the (clipped) telemetry feed
+    let j = await fetch('/api/result' + q).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (j?.result == null) { const f = await fetch('/api/agent' + q).then((r) => (r.ok ? r.json() : null)); if (f) j = { result: resultOf(f.feed), feedLen: f.feedLen }; }
+    if (!j) return;
+    c.result = j.result; c.resultFor = j.feedLen; c.fetching = null;
+    const cur = S.agents.get(a.key); if (cur && c.el.classList.contains('done')) showResult(c, cur);
+  })().catch(() => { c.fetching = null; });
 }
 function updateTile(c, a) {
   updateStatus(c, a);
@@ -990,6 +1193,7 @@ $('filter').addEventListener('click', (ev) => { const b = ev.target.closest('but
 function applySize() {
   document.body.classList.toggle('dense', S.size === 'dense'); document.body.classList.toggle('large', S.size === 'large');
   [...$('size').children].forEach((x) => x.classList.toggle('sel', x.dataset.v === S.size));
+  document.documentElement.style.setProperty('--colw', (SIZES[S.size] || SIZES['']).tw + 26 + 'px'); // tile + session padding/border
 }
 $('size').addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (!b) return; S.size = b.dataset.v; store.set('size', S.size); applySize(); relayoutAll(); });
 $('q').addEventListener('input', (ev) => { S.q = ev.target.value.trim(); render(true); });

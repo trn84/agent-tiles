@@ -478,9 +478,46 @@ function promptFromPartial(str) {
 }
 function inBodiesDir(p) { try { return path.resolve(p).startsWith(BODIES_DIR + path.sep); } catch { return false; } }
 
-async function handleBody(a, ag, isRequest) {
+// Tool calls the model just asked for, from an API response body (final JSON message, a stream of SSE
+// "data:" lines, or a body cut off at the inline limit). They show up as running before their result arrives.
+function toolUsesFromBody(str) {
+  if (typeof str !== 'string' || !str.includes('tool_use')) return [];
+  const full = safeJson(str);
+  const blocks = full?.content || full?.message?.content;
+  if (Array.isArray(blocks)) return blocks.filter((b) => b?.type === 'tool_use' && b.id).map((b) => ({ id: b.id, name: b.name, input: b.input || null }));
+  const out = []; const byIdx = new Map();
+  for (const line of str.split('\n')) { // streamed: content_block_start + input_json_delta per index
+    const m = line.match(/^data:\s*(\{.*\})\s*$/); const ev = m && safeJson(m[1]); if (!ev) continue;
+    if (ev.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
+      const t = { id: ev.content_block.id, name: ev.content_block.name, input: null, json: '' }; byIdx.set(ev.index, t); out.push(t);
+    } else if (ev.type === 'content_block_delta' && ev.delta?.type === 'input_json_delta' && byIdx.has(ev.index)) byIdx.get(ev.index).json += ev.delta.partial_json || '';
+  }
+  if (out.length) { for (const t of out) { t.input = safeJson(t.json); delete t.json; } return out; }
+  // cut off: at least id and name (key order varies)
+  for (const m of str.matchAll(/"type"\s*:\s*"tool_use"/g)) {
+    const seg = str.slice(Math.max(0, m.index - 200), m.index + 300);
+    const id = seg.match(/"id"\s*:\s*"(toolu_[^"]+)"/)?.[1]; const name = seg.match(/"name"\s*:\s*"([^"]+)"/)?.[1];
+    if (id && !out.some((t) => t.id === id)) out.push({ id, name: name || null, input: null });
+  }
+  return out;
+}
+function noteToolUses(ag, uses, ts) {
+  for (const u of uses) {
+    const e = upsertTool(ag, u.id, ts);
+    e.name = e.name || u.name;
+    // tool_decision often arrives first and without input: fill in input and summary once the response body has them
+    if (u.input && !e.input) { e.input = u.input; if (e.ok == null || !e.summary) e.summary = toolSummary(e.name, e.input, {}) || e.summary; }
+  }
+  if (uses.length) dirty.add(ag.key);
+}
+
+async function handleBody(a, ag, isRequest, ts) {
   const ref = a['body_ref'];
   try {
+    if (!isRequest && ag) {
+      const str = ref && inBodiesDir(ref) ? await fsp.readFile(ref, 'utf8') : a['body'];
+      noteToolUses(ag, toolUsesFromBody(str), ts);
+    }
     if (isRequest && ag && !ag.isMain && !ag.prompt) {
       let p = null;
       if (ref && inBodiesDir(ref)) p = promptFromBody(safeJson(await fsp.readFile(ref, 'utf8')));
@@ -522,8 +559,8 @@ function handleEvent(ev, a, ts) {
   if (IGNORE_EVENTS.has(ev)) return;
   const side = !a['agent_id'] && SIDE_QUERIES.test(a['query_source'] || '');
   if (ev === 'api_request_body' || ev === 'api_response_body') {
-    if (side || ev === 'api_response_body') { handleBody(a, null, false); return; }
-    handleBody(a, getAgent(a, ts), true);
+    if (side) { handleBody(a, null, false, ts); return; }
+    handleBody(a, getAgent(a, ts), ev === 'api_request_body', ts);
     return;
   }
   if (side && /^api_/.test(ev)) return;
@@ -573,7 +610,10 @@ function handleEvent(ev, a, ts) {
       break;
     }
     case 'tool_decision': {
-      if (a['decision'] === 'reject') pushFeed(ag, { t: 'error', ts, seq: a['event.sequence'], text: `rejected: ${a['tool_name'] || ''} (${a['source'] || ''})` });
+      if (a['decision'] === 'reject') {
+        pushFeed(ag, { t: 'error', ts, seq: a['event.sequence'], text: `rejected: ${a['tool_name'] || ''} (${a['source'] || ''})` });
+        const e = a['tool_use_id'] && ag.toolIdx.get(a['tool_use_id']); if (e && e.ok == null) { e.ok = false; e.error = 'rejected'; }
+      } else if (a['tool_use_id']) noteToolUses(ag, [{ id: a['tool_use_id'], name: a['tool_name'] || null, input: safeJson(a['tool_input']) }], ts); // about to run
       break;
     }
     case 'subagent_completed': {
@@ -627,13 +667,64 @@ function ingestToolSpan(sp, res) {
   }
 }
 
+// ---------------------------------------------------------------- Final result of a subagent
+// Telemetry clips tool inputs to a short preview, so the full result comes from the subagent's transcript
+// <config dir>/projects/<folder>/<session-id>/subagents/[workflows/<run>/]agent-<id>.jsonl (internal format,
+// read-only): the input of its last SubagentHandback/StructuredOutput call, else its last text reply.
+const RESULT_TOOLS = /^(SubagentHandback|StructuredOutput)$/;
+async function findFile(dir, name, depth) {
+  const ents = await fsp.readdir(dir, { withFileTypes: true }).catch(() => null);
+  if (!ents) return null;
+  if (ents.some((e) => e.isFile() && e.name === name)) return path.join(dir, name);
+  if (depth > 0) for (const e of ents) if (e.isDirectory()) { const f = await findFile(path.join(dir, e.name), name, depth - 1); if (f) return f; }
+  return null;
+}
+async function findAgentTranscript(ag) {
+  const s = sessions.get(ag.sessionId);
+  const dirs = s?.accountDir ? [s.accountDir] : [...accounts.keys()];
+  for (const d of dirs) {
+    const pdir = path.join(d, 'projects');
+    for (const folder of await fsp.readdir(pdir).catch(() => [])) {
+      const f = await findFile(path.join(pdir, folder, ag.sessionId, 'subagents'), `agent-${ag.agentId}.jsonl`, 3);
+      if (f) return f;
+    }
+  }
+  return null;
+}
+async function agentResult(ag) {
+  if (ag.isMain || !ag.agentId || !ag.sessionId) return null;
+  if (!ag.transcript) ag.transcript = await findAgentTranscript(ag);
+  if (!ag.transcript) return null;
+  let text;
+  const fh = await fsp.open(ag.transcript, 'r');
+  try {
+    const { size } = await fh.stat(); const len = Math.min(size, 8 * 1024 * 1024); const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len); text = buf.toString('utf8');
+  } finally { await fh.close(); }
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let o; try { o = JSON.parse(lines[i]); } catch { continue; } // the first line of the tail may be cut off
+    const c = o?.message?.role === 'assistant' && Array.isArray(o.message.content) ? o.message.content : null;
+    if (!c) continue;
+    for (let j = c.length - 1; j >= 0; j--) {
+      const b = c[j];
+      if (b.type === 'tool_use' && RESULT_TOOLS.test(b.name || '')) {
+        const m = b.input?.message ?? b.input?.result ?? b.input;
+        return clip(typeof m === 'string' ? m : JSON.stringify(m, null, 2), 200000);
+      }
+      if (b.type === 'text' && b.text) return clip(b.text, 200000);
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- Serialization
 function sortedFeed(ag) { return ag.feed.slice().sort((x, y) => (x.ts - y.ts) || ((x.seq ?? 0) - (y.seq ?? 0))); }
 function entryOut(e, limit) {
   const o = { t: e.t, ts: e.ts };
   if (e.t === 'tool') {
     Object.assign(o, { id: e.id, name: e.name || '…', summary: e.summary || '', ok: e.ok, ms: e.ms, error: e.error || null,
-      outputKind: e.outputKind || null, srcTrunc: !!e.outputTruncatedAtSource });
+      outputKind: e.outputKind || null, srcTrunc: !!e.outputTruncatedAtSource, bg: e.input?.run_in_background === true || undefined });
     if (e.output != null) { o.output = limit ? e.output.slice(0, limit) : e.output; o.outLen = e.output.length; }
     if (!limit && e.input) o.input = e.input;
   } else o.text = limit ? (e.text || '').slice(0, limit * 2) : e.text;
@@ -740,6 +831,13 @@ const server = http.createServer(async (req, res) => {
       const ag = agents.get(url.searchParams.get('key') || '');
       if (!ag) { res.writeHead(404); return res.end('{}'); }
       res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(agentSummary(ag, true)));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/result') {
+      const ag = agents.get(url.searchParams.get('key') || '');
+      if (!ag) { res.writeHead(404); return res.end('{}'); }
+      const feedLen = ag.feed.length; // the client refetches when this changes
+      const result = await agentResult(ag).catch(() => null);
+      res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ result, feedLen }));
     }
     // Protection against other websites calling localhost: mutating calls need a custom header + matching origin
     if (req.method === 'POST' && url.pathname.startsWith('/api/') && url.pathname !== '/api/statusline') {

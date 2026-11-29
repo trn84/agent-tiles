@@ -186,6 +186,8 @@
   .tile.has-act .dot { background: var(--sc); }
   .tile.has-act:not(.main):not(.err) { border-color: color-mix(in srgb, var(--sc) 45%, var(--line)); }
   @media (prefers-reduced-motion: reduce) { .spin, .tact .ap i { animation: none !important; } }
+  /* Settings → Activity bar off: no moving bar; a known sleep duration keeps its (static) progress */
+  .no-actbar .tact:not(.det) .ap { display: none; }
   .sess.closed .sb { display: none; }
   .hint { color: var(--warn); font-size: 12px; padding: 4px 0 8px; }
   .runs { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 10px; color: var(--fg-3); font-size: 12px; }
@@ -326,6 +328,7 @@
           <div class="srow"><div class="sl">History per tile<small>Entries shown in a tile. Click a tile for the full feed.</small></div><div class="seg" data-cfg="history"><button data-v="20">20</button><button data-v="50">50</button><button data-v="80">80</button><button data-v="150">150</button><button data-v="300">300</button></div></div>
           <div class="srow"><div class="sl">Output preview<small>Lines of tool output per entry.</small></div><div class="seg" data-cfg="outLines"><button data-v="0">Off</button><button data-v="3">3</button><button data-v="6">6</button><button data-v="12">12</button></div></div>
           <div class="srow"><div class="sl">Timestamps<small>Show the time of each entry.</small></div><label class="sw"><input type="checkbox" data-cfg="timestamps"><span></span></label></div>
+          <div class="srow"><div class="sl">Activity bar<small>Moving bar under a tile's activity (running tool, thinking …). The progress of a sleep with a known duration stays.</small></div><label class="sw"><input type="checkbox" data-cfg="actBar"><span></span></label></div>
           <div class="mh" style="padding-top:12px">Notifications</div>
           <div class="srow"><div class="sl">Notify when waiting<small id="notifyHint">Desktop notification when a session needs your input.</small></div><label class="sw"><input type="checkbox" data-cfg="notify"><span></span></label></div>
           <div class="srow"><div class="sl">Sound when waiting<small>Short chime when a session needs your input.</small></div><label class="sw"><input type="checkbox" data-cfg="sound"><span></span></label></div>
@@ -348,7 +351,7 @@
 const ACTIVE_MS = 12000;
 const store = { get(k, d) { try { const v = localStorage.getItem('cat.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
                 set(k, v) { try { localStorage.setItem('cat.' + k, JSON.stringify(v)); } catch {} } };
-const CFG_DEFAULTS = { theme: 'system', autoscroll: true, history: 80, outLines: 6, timestamps: false, notify: false, sound: false, soundVol: 0.6, titleBadge: true };
+const CFG_DEFAULTS = { theme: 'system', autoscroll: true, history: 80, outLines: 6, timestamps: false, actBar: true, notify: false, sound: false, soundVol: 0.6, titleBadge: true };
 const cfg = { ...CFG_DEFAULTS, ...store.get('cfg', {}) };
 const S = { sessions: new Map(), runs: new Map(), agents: new Map(), stats: {}, skew: 0, accounts: [], menuOpen: false, menuMsg: '', loginFor: null,
             proj: store.get('proj', null), filter: 'all', q: '', showMain: store.get('showMain', true), showEnded: store.get('showEnded', false),
@@ -1210,6 +1213,7 @@ applySize();
 // ------------------------------------------------------------ Settings
 const darkMq = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() { document.documentElement.dataset.theme = cfg.theme === 'system' ? (darkMq.matches ? 'dark' : 'light') : cfg.theme; }
+function applyActBar() { document.documentElement.classList.toggle('no-actbar', !cfg.actBar); }
 darkMq.addEventListener('change', applyTheme);
 function syncSettingsUi() {
   for (const seg of $('setMenu').querySelectorAll('.seg[data-cfg]')) for (const b of seg.children) b.classList.toggle('sel', b.dataset.v === String(cfg[seg.dataset.cfg]));
@@ -1227,6 +1231,7 @@ function setCfg(k, v) {
   if (k === 'timestamps') rerenderFeeds();
   if (k === 'autoscroll' && v) for (const c of tileCache.values()) { const f = c.el.querySelector('.feed'); f.scrollTop = f.scrollHeight; c.stick = true; c.el.classList.remove('unstuck'); }
   if (k === 'titleBadge') checkWaiting();
+  if (k === 'actBar') applyActBar();
   if ((k === 'sound' && v) || k === 'soundVol') { audio(); setTimeout(chime, 60); } // preview; the click is the needed gesture
 }
 function toggleSettings(open) {
@@ -1251,12 +1256,12 @@ $('soundTest').addEventListener('click', () => { audio(); setTimeout(chime, 60);
 $('setReset').addEventListener('click', () => {
   const prevHist = cfg.history;
   Object.assign(cfg, CFG_DEFAULTS); store.set('cfg', cfg);
-  applyTheme(); document.documentElement.style.setProperty('--pre-lines', cfg.outLines); syncSettingsUi(); checkWaiting();
+  applyTheme(); applyActBar(); document.documentElement.style.setProperty('--pre-lines', cfg.outLines); syncSettingsUi(); checkWaiting();
   if (prevHist !== cfg.history) connect(); else rerenderFeeds();
 });
 document.addEventListener('click', (ev) => { if ($('setMenu').style.display !== 'none' && !$('setMenu').contains(ev.target)) toggleSettings(false); });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') toggleSettings(false); });
-applyTheme(); document.documentElement.style.setProperty('--pre-lines', cfg.outLines || 6);
+applyTheme(); applyActBar(); document.documentElement.style.setProperty('--pre-lines', cfg.outLines || 6);
 
 setInterval(() => render(false, null), 1000);
 

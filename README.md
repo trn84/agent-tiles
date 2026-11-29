@@ -6,6 +6,8 @@
 
 <p align="center"><b>Every Claude Code agent, one stone in a live mosaic.</b></p>
 
+<p align="center"><a href="https://www.buymeacoffee.com/trn84"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=flat&logo=buy-me-a-coffee&logoColor=black" alt="Buy me a coffee"></a></p>
+
 A local live dashboard for [Claude Code](https://code.claude.com). It shows every running session, every subagent and every agent of an ultracode workflow as a tile, grouped by project, along with your usage limits and accounts.
 
 *Tessera* is Latin for a single stone of a mosaic. The project used to be called *agent-tiles*, and its folders, service and settings still use that name.

@@ -10,6 +10,11 @@
 //   LLM.stream           only when it failed
 //   * with opencode.shell.command (shell tool internals) -> summary of the enclosing tool call
 //   LocationWatcher.* (attribute directory) and server spans with ?location[directory]=… -> working directory
+//   server spans with url.path /api/session/<id>/… -> when a session first appeared
+// The directory of a session: from a span of the same trace, else the only directory its process has seen, else the
+// directory its process was last asked about (?location[directory]=) before the session first appeared. The client
+// asks for its directory right before it creates the session; the background service serves many directories, and
+// none of its spans carries both a session id and a directory (checked with 2.4.2).
 // Prompt and response text, tool input and tool output are not part of opencode's telemetry.
 // opencode's logs carry no session activity and are skipped. The SQLite store (opencode.db) is not read.
 'use strict';
@@ -29,11 +34,17 @@ module.exports = (ctx) => {
   // bounded maps (insertion order = age)
   const bounded = (max) => { const m = new Map(); m.put = (k, v) => { m.delete(k); m.set(k, v); if (m.size > max) m.delete(m.keys().next().value); return v; }; return m; };
   const instDirs = bounded(200);     // service instance -> Set(dirs)
-  const instPending = bounded(200);  // service instance -> Set(session ids still without cwd)
+  const instSess = bounded(200);     // service instance -> Set(session ids seen in it)
+  const sidCwd = bounded(2000);      // session id -> directory applied
+  const traceFixed = bounded(2000);  // session ids whose directory came from their own trace (not recomputed)
+  const active = bounded(2000);      // session ids with activity (tool calls, model steps): the only ones shown
   const traceDir = bounded(2000);    // traceId -> dir
   const traceSess = bounded(2000);   // traceId -> Set(session ids)
   const pending = bounded(2000);     // spanId -> { summary } from a descendant, waiting for its Tool.execute ancestor
   const toolBySpan = bounded(2000);  // Tool.execute spanId -> { ag, id }
+  const instDirTimes = bounded(200); // service instance -> [{ ts, dir }] (latest 50)
+  const sidFirst = bounded(2000);    // session id -> { inst, ts } of its earliest span
+  const NEAR_MS = 10 * 60 * 1000, SKEW_MS = 2000;
 
   const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
   const isErr = (st) => !!st && (st.code === 2 || st.code === 'STATUS_CODE_ERROR');
@@ -49,32 +60,63 @@ module.exports = (ctx) => {
     if (!q) return null;
     try { const p = new URLSearchParams(q); const v = p.get('location[directory]') || p.get('directory'); return v && path.isAbsolute(v) ? v : null; } catch { return null; }
   }
-  // The directory of a session: from a span of the same trace, else the only directory its process has seen.
-  function cwdFor(inst, traceId) {
+  // The latest directory the process was asked about up to a session's first span (null if none within NEAR_MS)
+  function dirBefore(inst, ts) {
+    let best = null;
+    for (const e of instDirTimes.get(inst) || []) if (e.ts <= ts + SKEW_MS && ts - e.ts < NEAR_MS && (!best || e.ts >= best.ts)) best = e;
+    return best ? best.dir : null;
+  }
+  // Directory of a session without one from its trace: the one asked for right before it first appeared, else the
+  // only directory its process has seen. Spans arrive in batches and out of order, so this is recomputed whenever a
+  // directory or an earlier span of the session arrives (resolve), and a better answer replaces an earlier one.
+  function cwdFor(inst, traceId, sid) {
     if (traceId && traceDir.has(traceId)) return traceDir.get(traceId);
+    const f = sid && sidFirst.get(sid);
+    const before = f ? dirBefore(f.inst, f.ts) : null;
+    if (before) return before;
     const s = instDirs.get(inst);
     return s && s.size === 1 ? [...s][0] : null;
   }
-  function learnDir(inst, traceId, dir) {
-    const s = instDirs.get(inst) || instDirs.put(inst, new Set());
-    s.add(dir);
-    if (traceId) traceDir.put(traceId, dir);
-    const apply = (sid) => ctx.ingest.session(K, sid, 0, { cwd: dir });
-    for (const sid of (traceId && traceSess.get(traceId)) || []) apply(sid);
-    if (s.size === 1) { for (const sid of instPending.get(inst) || []) apply(sid); instPending.delete(inst); }
+  function resolve(inst, sid) { // only sessions with activity: ids from url paths alone (e.g. a session list) create nothing
+    if (traceFixed.has(sid) || !active.has(sid)) return;
+    const d = cwdFor(inst, null, sid);
+    if (d && sidCwd.get(sid) !== d) { sidCwd.put(sid, d); ctx.ingest.session(K, sid, 0, { cwd: d }); }
+  }
+  function seenSession(sid, inst, ts) {
+    (instSess.get(inst) || instSess.put(inst, new Set())).add(sid);
+    const f = sidFirst.get(sid);
+    if (f && ts >= f.ts) return false;
+    sidFirst.put(sid, { inst, ts });
+    return true;
+  }
+  function learnDir(inst, traceId, dir, ts) {
+    (instDirs.get(inst) || instDirs.put(inst, new Set())).add(dir);
+    const list = instDirTimes.get(inst) || instDirTimes.put(inst, []);
+    list.push({ ts, dir }); if (list.length > 50) list.shift();
+    if (traceId) {
+      traceDir.put(traceId, dir);
+      for (const sid of traceSess.get(traceId) || []) { traceFixed.put(sid, true); sidCwd.put(sid, dir); ctx.ingest.session(K, sid, 0, { cwd: dir }); }
+    }
+    for (const sid of instSess.get(inst) || []) resolve(inst, sid);
   }
 
   function agentFor(sid, inst, traceId, ts) {
     if (traceId) (traceSess.get(traceId) || traceSess.put(traceId, new Set())).add(sid);
-    const cwd = cwdFor(inst, traceId);
-    if (!cwd) (instPending.get(inst) || instPending.put(inst, new Set())).add(sid);
-    return ctx.ingest.agent({ agent: K, sessionId: sid, cwd }, ts);
+    const earlier = seenSession(sid, inst, ts);
+    const fromTrace = traceId && traceDir.has(traceId);
+    if (fromTrace) traceFixed.put(sid, true);
+    const cwd = cwdFor(inst, traceId, sid);
+    if (cwd) sidCwd.put(sid, cwd);
+    active.put(sid, true);
+    const ag = ctx.ingest.agent({ agent: K, sessionId: sid, cwd }, ts);
+    if (earlier && !fromTrace && sidCwd.get(sid) !== cwd) resolve(inst, sid);
+    return ag;
   }
 
-  function clearHint() {
+  function clearHint() { // telemetry arrives: the placeholder is no longer needed
     if (!hintShown) return;
     hintShown = false;
-    ctx.ingest.session(K, OFF_ID, 0, { hint: null });
+    if (ctx.ingest.dropSession) ctx.ingest.dropSession(K, OFF_ID); else ctx.ingest.session(K, OFF_ID, 0, { hint: null });
   }
 
   // Shown when opencode's database is in use but no spans arrive. Only file times are read, never content.
@@ -103,8 +145,12 @@ module.exports = (ctx) => {
       clearHint();
 
       const dir = dirOf(a);
-      if (dir) learnDir(inst, sp.traceId, dir);
+      if (dir) learnDir(inst, sp.traceId, dir, ts);
       const sid = a['session.id'] ? String(a['session.id']) : null;
+      const pathSid = /\/api\/session\/(ses_[A-Za-z0-9]+)/.exec(String(a['url.path'] || ''));
+      if (pathSid) { // a request for a session (right after it was created): remember when it first appeared
+        if (seenSession(pathSid[1], inst, ts)) resolve(inst, pathSid[1]);
+      }
 
       if (sp.name === 'Tool.execute') {
         if (!sid) return false;

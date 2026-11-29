@@ -183,7 +183,7 @@ tessera reads Codex from two sources: the OpenTelemetry log export of Codex (liv
 
 ### opencode
 
-opencode (2.x, checked with 2.4.2) sends OpenTelemetry spans once an OTLP endpoint is set in the environment of its server process. tessera reads those spans.
+opencode (2.x, checked with 2.4.2, the background service and `--standalone`) sends OpenTelemetry spans once an OTLP endpoint is set in the environment of its server process. tessera reads those spans.
 
 - **Connect:** `node setup.js install --opencode`. This sets the environment variable for opencode's background service and is the same as running
   ```bash
@@ -192,8 +192,9 @@ opencode (2.x, checked with 2.4.2) sends OpenTelemetry spans once an OTLP endpoi
   ```
   Check it with `opencode service get env`. For a one-off run with a private server, set the variable on the command line instead: `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 opencode run --standalone "…"`. opencode sends OTLP/HTTP JSON by default, so no protocol setting is needed. The `experimental.openTelemetry` option from older opencode versions is ignored by 2.x.
 - **What is shown:** one session per opencode session with its tool calls (tool name, duration, success or the error message, and the command for shell calls), a note per finished model response, the model, tokens and the cost opencode computes (`$0` for free models). The project is the git root of the directory opencode runs in.
-- **When telemetry is off:** if opencode's database (`~/.local/share/opencode/opencode.db`) changed in the last 10 minutes and no spans arrive, an "opencode (telemetry off)" entry tells you how to enable it. tessera only looks at the file's modification time and never reads it.
-- **Limitations:** opencode doesn't export prompt text, response text, tool input or tool output, so tiles show tool names and outcomes only, without arguments or results. Subagent sessions show up as separate sessions, because their spans carry no link to the parent session. The project is known only when the opencode process works in one directory, or when the directory shows up in the same trace. With the background service serving several directories at once, sessions can land under "Unassigned". There is no live working or waiting state, only the time of the last span. Spans arrive in batches, so expect a delay of a few seconds. opencode's telemetry is new and undocumented and may change between versions. tessera doesn't read opencode's SQLite database: that would need `node:sqlite` (Node ≥ 22.5).
+- **When telemetry is off:** if opencode's database (`~/.local/share/opencode/opencode.db`) changed in the last 10 minutes and no spans arrive, an "opencode (telemetry off)" entry tells you how to enable it; it disappears as soon as spans arrive. tessera only looks at the file's modification time and never reads it.
+- **Project:** no opencode span carries both a session and a directory. tessera takes the directory from the same trace if there is one; otherwise the directory the opencode client asked for (`?location[directory]=`) right before the session first appeared; otherwise the only directory the process has seen. This also works with the background service serving several directories.
+- **Limitations:** opencode doesn't export prompt text, response text, tool input or tool output, so tiles show tool names and outcomes only, without arguments or results. Subagent sessions show up as separate sessions, because their spans carry no link to the parent session. If two clients start sessions in different directories within a few seconds of each other, a session can end up in the other one's project. There is no live working or waiting state, only the time of the last span. Spans arrive in batches, so expect a delay of a few seconds. opencode's telemetry is new and undocumented and may change between versions. tessera doesn't read opencode's SQLite database: that would need `node:sqlite` (Node ≥ 22.5).
 
 ### pi
 

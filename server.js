@@ -489,6 +489,14 @@ function attributeCodex(s, f) {
   if (a) { a.lastUsed = now(); if (s.email || f.accountId) setCodexIdentity(a, { email: s.email, accountId: f.accountId }); }
 }
 
+// Removes a session with its runs and agents, e.g. a placeholder that is no longer needed.
+function dropSession(kind, sessionId) {
+  const id = nsId(kind, sessionId);
+  if (!sessions.has(id)) return;
+  for (const r of [...runs.values()]) if (r.sessionId === id) dropRun(r);
+  sessions.delete(id); dirtyMeta = true;
+}
+
 // Feed entry of type user | text | error | note. A main agent's first user prompt becomes its prompt.
 function ingestFeed(ag, t, text, ts, seq) {
   if (text == null || text === '') return;
@@ -996,7 +1004,7 @@ const ADAPTERS = (() => {
       if (typeof factory !== 'function') continue;
       let name = path.basename(f, '.js');
       const ctx = {
-        ingest: { agent: ingestAgent, session: ingestSession, feed: ingestFeed, usage: ingestUsage, tool: ingestTool, limits: ingestLimits },
+        ingest: { agent: ingestAgent, session: ingestSession, feed: ingestFeed, usage: ingestUsage, tool: ingestTool, limits: ingestLimits, dropSession },
         util: { attrsToObj, anyValue, nanoToMs, clip, safeJson, isRedacted, toolSummary, findGitRoot, now },
         get stats() { return adapterStats(name); },
         HOME, MAX_OUTPUT, env: process.env,

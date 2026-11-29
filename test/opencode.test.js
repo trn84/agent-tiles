@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { startServer, makeRepo } = require('./helpers');
+const { startServer, makeRepo, kv, nano } = require('./helpers');
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'opencode', 'traces.json');
 const A = 'opencode:ses_fixtureAAAAAAAAAAAAAAAAAA', B = 'opencode:ses_fixtureBBBBBBBBBBBBBBBBBB';
@@ -58,7 +58,7 @@ test('opencode spans become tool calls, usage and notes, grouped per session, pr
   } finally { await srv.stop(); }
 });
 
-test('opencode in use without spans shows an enable hint, cleared once spans arrive', async () => {
+test('opencode in use without spans shows an enable hint, removed once spans arrive', async () => {
   let repo;
   const srv = await startServer({ adapters: ['opencode'], env: ENV, prepare(home) {
     repo = makeRepo(path.join(home, 'work', 'proj'));
@@ -74,8 +74,37 @@ test('opencode in use without spans shows an enable hint, cleared once spans arr
     assert.match(off.hint, /node setup\.js install --opencode/);
 
     await srv.post('/v1/traces', payload(repo));
-    s = await srv.until((st) => st.sessions.find((x) => x.id === OFF)?.hint === null);
-    assert.strictEqual(s.sessions.find((x) => x.id === OFF).hint, null);
+    s = await srv.until((st) => !st.sessions.some((x) => x.id === OFF));
+    assert.ok(!s.sessions.some((x) => x.id === OFF), 'the placeholder session is gone');
     assert.ok(s.sessions.some((x) => x.id === A));
+  } finally { await srv.stop(); }
+});
+
+// The background service serves several directories in one process, and no span carries both a session id and a
+// directory (opencode 2.4.2). The client asks GET /api/location?location[directory]=… right before it creates the
+// session, so the session gets the directory last asked about before it first appeared.
+test('opencode service with several directories: a session gets the directory asked for right before it', async () => {
+  let repoA, repoB;
+  const srv = await startServer({ adapters: ['opencode'], env: ENV, prepare(home) {
+    repoA = makeRepo(path.join(home, 'work', 'a')); repoB = makeRepo(path.join(home, 'work', 'b'), 'dev');
+  } });
+  try {
+    const T = Date.UTC(2026, 10, 29, 12, 0, 0);
+    let n = 0; const id = () => String(++n).padStart(16, '0');
+    const span = (name, t, attrs, trace = id().padStart(32, '0')) => ({ traceId: trace, spanId: id(), name, startTimeUnixNano: nano(t), endTimeUnixNano: nano(t + 100), attributes: kv(attrs), status: {} });
+    const loc = (dir, t) => span('GET', t, { 'url.path': '/api/location', 'url.query': 'location%5Bdirectory%5D=' + encodeURIComponent(dir) });
+    const sessReq = (sid, t) => span('GET', t, { 'url.path': `/api/session/${sid}/permission` });
+    const tool = (sid, t) => span('Tool.execute', t, { 'session.id': sid, 'gen_ai.tool.name': 'shell', 'gen_ai.tool.call.id': 'c' + t });
+    const res = { attributes: kv({ 'service.name': 'opencode', 'service.instance.id': 'svc1', 'opencode.run': 'svc1' }) };
+    const post = (spans) => srv.post('/v1/traces', { resourceSpans: [{ resource: res, scopeSpans: [{ scope: { name: 'effect' }, spans }] }] });
+    // batch 1: the tool calls arrive first (no directory known yet for the process: two are seen later)
+    await post([tool('ses_one', T + 5000), tool('ses_two', T + 65000)]);
+    // batch 2: directories and session requests, in time order: A, then ses_one; B, then ses_two
+    await post([loc(repoA, T), sessReq('ses_one', T + 1000), loc(repoB, T + 60000), sessReq('ses_two', T + 61000), sessReq('ses_listed', T + 62000)]);
+    const st = await srv.until((s) => ['opencode:ses_one', 'opencode:ses_two'].every((sid) => s.sessions.find((x) => x.id === sid)?.projectKey));
+    assert.strictEqual(st.sessions.find((x) => x.id === 'opencode:ses_one').projectKey, repoA);
+    assert.strictEqual(st.sessions.find((x) => x.id === 'opencode:ses_two').projectKey, repoB);
+    assert.strictEqual(st.sessions.find((x) => x.id === 'opencode:ses_two').branch, 'dev');
+    assert.ok(!st.sessions.some((x) => x.id === 'opencode:ses_listed'), 'a session only seen in a url path (e.g. a session list) creates nothing');
   } finally { await srv.stop(); }
 });

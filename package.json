@@ -1,6 +1,6 @@
 {
   "name": "agent-tiles",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Live dashboard for coding agents (Claude Code, Codex, opencode, pi): every session, subagent and workflow agent as a tile, grouped by project, with usage limits and account switching.",
   "private": true,
   "license": "MIT",

@@ -29,10 +29,10 @@ const OLD_BASE = path.join(HOME, '.claude-agent-tiles');
 const lexists = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
 const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
 const notMigrated = () => !lexists(NEW_BASE) && lexists(OLD_BASE) && !isLink(OLD_BASE); // old install, not moved yet
-let BASE, APP, STATE, ACCOUNTS, ACTIVE, LOG;
+let BASE, APP, STATE, ACCOUNTS, ACTIVE, ACTIVE_CODEX, LOG;
 function setBase(b) {
   BASE = b; APP = path.join(b, 'app'); STATE = path.join(b, 'installed.json');
-  ACCOUNTS = path.join(b, 'accounts.json'); ACTIVE = path.join(b, 'active'); LOG = path.join(b, 'server.log');
+  ACCOUNTS = path.join(b, 'accounts.json'); ACTIVE = path.join(b, 'active'); ACTIVE_CODEX = path.join(b, 'active-codex'); LOG = path.join(b, 'server.log');
 }
 setBase(notMigrated() ? OLD_BASE : NEW_BASE); // until install migrates, every other command keeps using the old dir
 const DEFAULT_DIR = path.join(HOME, '.claude');
@@ -104,12 +104,22 @@ function labelFor(dir) {
   if (sameDir(dir, DEFAULT_DIR)) return 'Default';
   return path.basename(dir).replace(/^\.?claude[-_.]?/i, '') || path.basename(dir);
 }
-function registry() { const r = readJson(ACCOUNTS, []); return Array.isArray(r) ? r : []; }
+// accounts.json holds Claude accounts ({ dir, label }) and Codex accounts ({ agent: 'codex', dir, label, identity }).
+// registry() is the Claude part only: every Claude code path below must never see a Codex home.
+function registryAll() { const r = readJson(ACCOUNTS, []); return Array.isArray(r) ? r : []; }
+const isCodexEntry = (r) => r && r.agent === 'codex';
+function registry() { return registryAll().filter((r) => !isCodexEntry(r)); }
+function codexRegistry() { return registryAll().filter(isCodexEntry); }
 function addToRegistry(dirs) {
-  const reg = registry();
-  for (const d of dirs) if (!reg.some((r) => sameDir(r.dir, d))) reg.push({ dir: path.resolve(d), label: labelFor(d) });
+  const reg = registryAll();
+  for (const d of dirs) if (!reg.some((r) => !isCodexEntry(r) && sameDir(r.dir, d))) reg.push({ dir: path.resolve(d), label: labelFor(d) });
   writeJson(ACCOUNTS, reg);
-  return reg;
+  return reg.filter((r) => !isCodexEntry(r));
+}
+function addCodexToRegistry(dir, label) {
+  const reg = registryAll();
+  if (!reg.some((r) => isCodexEntry(r) && sameDir(r.dir, dir))) reg.push({ agent: 'codex', dir: path.resolve(dir), label: label || path.basename(dir).replace(/^\.?codex[-_.]?/i, '') || path.basename(dir) });
+  writeJson(ACCOUNTS, reg);
 }
 
 function readSettings(dir) {
@@ -194,6 +204,19 @@ function claude {
 }
 ${RC_END}
 `;
+// With Codex accounts: codex() starts Codex with the Codex account selected in the dashboard (CODEX_HOME)
+const RC_CODEX = `# Starts "codex" with the Codex account selected in the dashboard (CODEX_HOME). An explicitly set CODEX_HOME wins.
+function codex {
+  if [ -z "\${CODEX_HOME:-}" ] && [ -s "$HOME/.tessera/active-codex" ]; then
+    local _d; _d="$(head -n1 "$HOME/.tessera/active-codex")"
+    if [ -n "$_d" ] && [ "$_d" != "$HOME/.codex" ] && [ -d "$_d" ]; then
+      CODEX_HOME="$_d" command codex "$@"; return
+    fi
+  fi
+  command codex "$@"
+}
+`;
+const rcBlock = (withCodex) => (withCodex ? RC_BLOCK.replace(`${RC_END}\n`, RC_CODEX + `${RC_END}\n`) : RC_BLOCK);
 function rcFiles() {
   const cands = ['.zshrc', '.bashrc'].map((f) => path.join(HOME, f)).filter((f) => fs.existsSync(f));
   if (cands.length) return cands;
@@ -210,16 +233,18 @@ function stripBlock(txt) {
   }
   return txt;
 }
-const writeRcBlock = (f, txt) => fs.writeFileSync(f, stripBlock(txt).replace(/\s*$/, '\n') + '\n' + RC_BLOCK);
-function installShell() {
+const writeRcBlock = (f, txt, withCodex) => fs.writeFileSync(f, stripBlock(txt).replace(/\s*$/, '\n') + '\n' + rcBlock(withCodex));
+function installShell(withCodex) {
   if (process.platform === 'win32') { say('  Shell function: not set up automatically on Windows – see README'); return []; }
   const files = rcFiles();
   for (const f of files) {
     const txt = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
-    const alias = stripBlock(txt).split('\n').find((l) => /^\s*alias\s+claude=/.test(l));
-    if (alias) say(`  ⚠ ${f} contains "${alias.trim()}". An alias takes precedence over the function – remove it, otherwise account switching won't work.`);
-    writeRcBlock(f, txt);
-    say(`  Shell function "claude" in ${f}`);
+    for (const bin of withCodex ? ['claude', 'codex'] : ['claude']) {
+      const alias = stripBlock(txt).split('\n').find((l) => new RegExp(`^\\s*alias\\s+${bin}=`).test(l));
+      if (alias) say(`  ⚠ ${f} contains "${alias.trim()}". An alias takes precedence over the function – remove it, otherwise account switching won't work.`);
+    }
+    writeRcBlock(f, txt, withCodex);
+    say(`  Shell function${withCodex ? 's "claude" and "codex"' : ' "claude"'} in ${f}`);
   }
   return files;
 }
@@ -436,6 +461,29 @@ const pi = {
 };
 const AGENTS = { codex, opencode, pi };
 
+// Additional Codex accounts: the Codex block in another home. The same functions run with CODEX_HOME and the
+// state record swapped; each extra home is recorded in st.codexHomes[dir], so uninstall removes exactly that.
+function withCodexHome(st, dir, fn) {
+  dir = path.resolve(dir);
+  if (sameDir(dir, codexHome())) return fn(); // the main home: st.agents.codex as for install --codex
+  const prevEnv = process.env.CODEX_HOME, prevRec = st.agents.codex;
+  st.codexHomes = st.codexHomes || {};
+  process.env.CODEX_HOME = dir;
+  if (st.codexHomes[dir]) st.agents.codex = st.codexHomes[dir]; else delete st.agents.codex;
+  try { return fn(); } finally {
+    if (st.agents.codex) st.codexHomes[dir] = st.agents.codex; else delete st.codexHomes[dir];
+    if (prevRec) st.agents.codex = prevRec; else delete st.agents.codex;
+    if (prevEnv == null) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = prevEnv;
+  }
+}
+function unconfigureCodexHomes(st) {
+  for (const dir of Object.keys(st.codexHomes || {})) {
+    const msg = withCodexHome(st, dir, () => { let m; try { m = codex.unconfigure(st); } catch (e) { m = e.message; } delete st.agents.codex; return m; });
+    if (msg) say(`  Codex (${dir}): ${msg}`);
+  }
+  delete st.codexHomes;
+}
+
 function configureAgents(st) { // → restart hints
   const hints = [];
   for (const name of SELECTED) {
@@ -623,7 +671,7 @@ async function migrateDataDir() {
   for (const f of new Set([...(st.rcFiles || []), ...rcFiles()])) {
     if (!fs.existsSync(f)) continue;
     const txt = fs.readFileSync(f, 'utf8');
-    if (hasOldRcBlock(txt)) { writeRcBlock(f, txt); say(`  Shell function in ${f} updated`); }
+    if (hasOldRcBlock(txt)) { writeRcBlock(f, txt, !!st.codexShell); say(`  Shell function in ${f} updated`); }
   }
   // Codex block with the old markers
   const cf = st.agents?.codex?.file || codex.file();
@@ -666,7 +714,8 @@ async function install() {
   if (SELECTED.length) { say(`${n++}. Other agents`); hints.push(...configureAgents(st)); }
 
   say(`${n++}. Account switching`);
-  if (!NO_SHELL) st.rcFiles = installShell();
+  if (SELECTED.includes('codex')) st.codexShell = true; // codex() for switching Codex accounts, kept on later installs
+  if (!NO_SHELL) st.rcFiles = installShell(!!st.codexShell);
 
   saveState(st);
 
@@ -694,6 +743,7 @@ async function uninstall() {
   if (SELECTED.length) { // only the selected agents; dashboard and Claude Code stay
     say('Remove the dashboard configuration of: ' + SELECTED.map((a) => AGENTS[a].label).join(', '));
     unconfigureAgents(st, SELECTED);
+    if (SELECTED.includes('codex')) unconfigureCodexHomes(st);
     saveState(st);
     say('\n✓ Done. Restart running sessions of these agents so they stop sending data.');
     return;
@@ -705,9 +755,9 @@ async function uninstall() {
   say('3. Remove shell function');
   removeShell(st.rcFiles);
   const others = OTHER_AGENTS.filter((a) => st.agents[a] || (a === 'codex' && codex.configured()) || (a === 'opencode' && opencode.configured()));
-  if (others.length) { say('4. Other agents'); unconfigureAgents(st, others); }
+  if (others.length || st.codexHomes) { say('4. Other agents'); unconfigureAgents(st, others); unconfigureCodexHomes(st); }
   fs.rmSync(APP, { recursive: true, force: true });
-  for (const f of [STATE, ACCOUNTS, ACTIVE]) fs.rmSync(f, { force: true });
+  for (const f of [STATE, ACCOUNTS, ACTIVE, ACTIVE_CODEX]) fs.rmSync(f, { force: true });
   if (isLink(OLD_BASE)) { fs.rmSync(OLD_BASE, { force: true }); say(`  Link ${OLD_BASE} removed`); }
   say('\n✓ Removed. The account dirs themselves (with their logins) are kept. Open a new terminal so "claude" starts normally again.');
 }
@@ -720,6 +770,15 @@ async function status() {
   say(`Shell:       ${(st.rcFiles || []).filter((f) => fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes(RC_START)).join(', ') || 'no function installed'}`);
   say('Accounts:');
   const claudeOk = claude.status();
+  const cx = codexRegistry();
+  if (cx.length) {
+    const activeCx = fs.existsSync(ACTIVE_CODEX) ? fs.readFileSync(ACTIVE_CODEX, 'utf8').trim() : path.join(HOME, '.codex');
+    say('Codex accounts:');
+    for (const r of cx) {
+      let ok = false; try { ok = readUtf8(path.join(r.dir, 'config.toml')).includes(codexBlock()); } catch { /* none */ }
+      say(`  ${sameDir(r.dir, activeCx) ? '●' : ' '} ${String(r.label).padEnd(14)} ${r.dir}  ${ok ? 'configured' : 'not configured'}${r.identity?.email ? ' · ' + r.identity.email : ''}`);
+    }
+  }
   const seen = await sessionsSeen();
   const seenText = (a) => (!seen ? 'dashboard not running' : seen[a] ? `sessions seen, last ${ago(seen[a])}` : 'no sessions seen');
   say('Agents:');
@@ -732,17 +791,30 @@ async function status() {
 }
 
 function use() {
-  const q = positional[1]; if (!q) die('Usage: node setup.js use <name|dir>');
-  const r = registry().find((x) => x.label.toLowerCase() === q.toLowerCase() || sameDir(x.dir, q.replace(/^~/, HOME)));
-  if (!r) die(`Account "${q}" not found. Known: ${registry().map((x) => x.label).join(', ')}`);
+  const isCodex = args.includes('--codex');
+  const q = positional[1]; if (!q) die('Usage: node setup.js use <name|dir> [--codex]');
+  const reg = isCodex ? codexRegistry() : registry();
+  const r = reg.find((x) => String(x.label).toLowerCase() === q.toLowerCase() || sameDir(x.dir, q.replace(/^~/, HOME)));
+  if (!r) die(`${isCodex ? 'Codex account' : 'Account'} "${q}" not found. Known: ${reg.map((x) => x.label).join(', ') || 'none'}`);
   fs.mkdirSync(BASE, { recursive: true });
-  fs.writeFileSync(ACTIVE, path.resolve(r.dir) + '\n');
-  say(`✓ Active account: ${r.label} (${r.dir}) – applies to every newly started "claude".`);
+  fs.writeFileSync(isCodex ? ACTIVE_CODEX : ACTIVE, path.resolve(r.dir) + '\n');
+  say(`✓ Active ${isCodex ? 'Codex account' : 'account'}: ${r.label} (${r.dir}) – applies to every newly started "${isCodex ? 'codex' : 'claude'}".`);
 }
 
 function configure() {
-  const d = positional[1]; if (!d) die('Usage: node setup.js configure <dir>');
+  const d = positional[1]; if (!d) die('Usage: node setup.js configure <dir> [--codex]');
   const st = loadState();
+  if (args.includes('--codex')) { // a Codex home (Codex account), e.g. one added in the dashboard
+    const dir = path.resolve(d.replace(/^~/, HOME));
+    fs.mkdirSync(dir, { recursive: true });
+    let res; try { res = withCodexHome(st, dir, () => codex.configure(st)); } catch (e) { res = { ok: false, msg: e.message }; }
+    addCodexToRegistry(dir);
+    saveState(st);
+    say(`${res.ok ? '✓' : '⚠'} ${dir}: ${res.msg}`);
+    if (res.ok && !st.codexShell) say('  Switching Codex accounts needs the codex shell function: node setup.js install --codex');
+    if (!res.ok) process.exit(2);
+    return;
+  }
   addToRegistry([d]);
   const res = configureDir(d, st);
   saveState(st);

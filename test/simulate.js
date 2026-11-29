@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Replays made-up Claude Code sessions into the dashboard (telemetry format as in Claude Code 2.1.332):
-//   project "shop-backend": a session with an ultracode workflow (13 agents) + a quiet second session
+//   project "shop-backend": a session with an ultracode workflow (13 agents)
 //   project "docs-site":    a session whose main agent starts three Explore subagents
+//   project "ml-pipeline":  a training run in the background, a subagent that sleeps until the checkpoint exists
+// Tools first show up as running (API response body), their result follows later; subagents hand back a result.
 // The demo repos are created in the temp dir. Usage: node test/simulate.js [--fast]
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
@@ -22,6 +24,15 @@ const hex = (n) => crypto.randomBytes(n).toString('hex');
 async function post(p, body, headers = {}) {
   const r = await fetch(`http://127.0.0.1:${PORT}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(p + ' ' + r.status + ' ' + await r.text());
+}
+const clean = (A) => { const c = { ...A }; delete c._type; return c; };
+const src = (A) => (A.agent_id ? { 'agent.name': A._type || 'general-purpose', query_source: 'agent:custom' } : { query_source: 'repl_main_thread' });
+
+// Usage limits of an account without a session (as if one of its terminal sessions had reported them earlier)
+function limits(acc, five, week) {
+  const t = Math.floor(Date.now() / 1000);
+  return post('/api/statusline', { rate_limits: { five_hour: { used_percentage: five, resets_at: t + 3 * 3600 }, seven_day: { used_percentage: week, resets_at: t + 4 * 86400 } } },
+    { 'x-claude-config-dir': encodeURIComponent(acc.configDir) });
 }
 
 // One simulated Claude Code session
@@ -49,24 +60,34 @@ function Session(dir, acc = {}) {
       // inline body as with OTEL_LOG_RAW_API_BODIES=1: "messages" first, then a huge system prompt, cut at 60 KB
       if (prompt && A.agent_id) {
         const body = JSON.stringify({ model, messages: [{ role: 'user', content: [{ type: 'text', text: '<system-reminder>\nContext …\n</system-reminder>' }, { type: 'text', text: prompt }] }, { role: 'system', content: [{ type: 'text', text: '# Environment …' }] }], system: 'x'.repeat(90000) }).slice(0, 61440);
-        await S.log('api_request_body', { ...A, body, body_truncated: 'true', model, query_source: 'agent:custom' });
+        await S.log('api_request_body', { ...clean(A), body, body_truncated: 'true', model, query_source: 'agent:custom' });
       }
       await sleep(rnd(300, 900));
-      await S.log('api_request', { ...A, model, cost_usd: +rnd(0.004, 0.03).toFixed(4), input_tokens: Math.round(rnd(200, 2000)),
-        output_tokens: Math.round(rnd(80, 900)), cache_read_tokens: Math.round(rnd(8000, 30000)), duration_ms: Math.round(rnd(800, 4000)),
-        ...(A.agent_id ? { 'agent.name': A._type || 'general-purpose', query_source: 'agent:custom' } : { query_source: 'repl_main_thread' }) });
+      await S.log('api_request', { ...clean(A), model, cost_usd: +rnd(0.004, 0.03).toFixed(4), input_tokens: Math.round(rnd(200, 2000)),
+        output_tokens: Math.round(rnd(80, 900)), cache_read_tokens: Math.round(rnd(8000, 30000)), duration_ms: Math.round(rnd(800, 4000)), ...src(A) });
     },
-    async tool(A, name, input, output, ok = true) {
-      const tid = 'toolu_' + hex(10); const start = Date.now(); await sleep(rnd(200, 1500)); const end = Date.now();
+    // The model asks for one or more tools: they show up as running until their result arrives
+    async start(A, calls) {
+      const ts = calls.map(([name, input]) => ({ tid: 'toolu_' + hex(10), name, input, start: Date.now() }));
+      const body = JSON.stringify({ model: 'claude-sonnet-5-5', id: 'msg_' + hex(10), type: 'message', role: 'assistant',
+        content: ts.map((t) => ({ type: 'tool_use', id: t.tid, name: t.name, input: t.input })) });
+      await S.log('api_response_body', { ...clean(A), body, ...src(A) });
+      return ts;
+    },
+    async finish(A, t, output, ok = true) {
+      const end = Date.now(); const { tid, name, input, start } = t;
       const params = name === 'Bash' ? { bash_command: input.command.split(' ')[0], full_command: input.command } : {};
       const ev = name === 'Edit' ? { diff: output, file_path: input.file_path } : name === 'Read' ? { content: output, file_path: input.file_path } : { output, bash_command: input.command };
-      const clean = { ...A }; delete clean._type;
-      const s = () => S.span({ ...clean, tool_name: name, tool_use_id: tid, duration_ms: end - start }, start, end, [ev]);
-      const l = () => S.log('tool_result', { ...clean, tool_name: name, tool_use_id: tid, success: ok ? 'true' : 'false', duration_ms: end - start,
+      const s = () => S.span({ ...clean(A), tool_name: name, tool_use_id: tid, duration_ms: end - start }, start, end, output ? [ev] : []);
+      const l = () => S.log('tool_result', { ...clean(A), tool_name: name, tool_use_id: tid, success: ok ? 'true' : 'false', duration_ms: end - start,
         tool_input: JSON.stringify(input), tool_parameters: JSON.stringify(params), ...(ok ? {} : { error: 'Exit code 1', error_type: 'ShellError' }) });
       if (Math.random() < 0.5) { await s(); await l(); } else { await l(); await s(); }
     },
-    say(A, text) { const c = { ...A }; delete c._type; return S.log('assistant_response', { ...c, response: text }); },
+    async tool(A, name, input, output, ok = true, ms = rnd(200, 1500)) {
+      const [t] = await S.start(A, [[name, input]]); await sleep(ms); await S.finish(A, t, output, ok);
+    },
+    handback(A, message) { return S.tool(A, 'SubagentHandback', { message }, '', true, 120); },
+    say(A, text) { return S.log('assistant_response', { ...clean(A), response: text }); },
     user(text) { return S.log('user_prompt', { prompt: text, prompt_text: text, 'prompt.id': crypto.randomUUID() }); },
     // like statusline.js: data Claude Code passes to the status line (incl. official limits)
     statusline(name, ctx, five, week) {
@@ -83,35 +104,38 @@ function Session(dir, acc = {}) {
 // ---------------------------------------------------------------- Project 1: workflow
 async function shopWorkflow(S) {
   const run = 'wf_' + hex(6);
-  const W = () => ({ agent_id: 'a' + hex(8), 'workflow.run_id': run, 'workflow.name': 'audit-routes' });
+  const W = () => ({ agent_id: 'a' + hex(8), 'workflow.run_id': run, 'workflow.name': 'audit-routes', _type: 'general-purpose' });
   const files = ['users', 'orders', 'admin', 'payments', 'auth', 'reports', 'webhooks', 'search'].map((f) => `src/routes/${f}.ts`);
   await S.user('ultracode: audit every API endpoint under src/routes/ for missing auth checks');
   await S.request({}, null, 'claude-opus-5-5');
   await S.say({}, 'I\'ll write a workflow: phase 1 finds the route files, phase 2 audits each file, phase 3 has every finding independently refuted.');
-  await S.tool({}, 'Workflow', { name: 'audit-routes' }, '');
+  await S.tool({}, 'Workflow', { name: 'audit-routes' }, '', true, 300);
   const D = W();
   await S.request(D, 'List every .ts file under src/routes/. Return JSON {files: string[]}.');
   await S.tool(D, 'Glob', { pattern: 'src/routes/**/*.ts' }, files.join('\n'));
-  await S.say(D, JSON.stringify({ files }));
+  await S.handback(D, JSON.stringify({ files }));
   await Promise.all(files.map(async (file, i) => {
-    const A = W(); const prompt = `Audit ${file} for missing authentication checks. List every route with method, path and whether an auth middleware call precedes it. Return JSON.`;
-    await sleep(i * 400);
+    const A = W(); const name = path.basename(file, '.ts');
+    const prompt = `Audit ${file} for missing authentication checks. List every route with method, path and whether an auth middleware call precedes it. Return JSON.`;
+    await sleep(i * 900);
     await S.request(A, prompt);
     await S.tool(A, 'Read', { file_path: '/repo/' + file }, `import { Router } from 'express';\nimport { requireAuth } from '../middleware/auth';\n\nconst r = Router();\nr.get('/', requireAuth, list);\nr.post('/', create);   // <- no requireAuth\nr.delete('/:id', requireAuth, remove);\nexport default r;`);
     await S.request(A, null);
     await S.tool(A, 'Grep', { pattern: 'requireAuth', path: file }, `5:r.get('/', requireAuth, list);\n7:r.delete('/:id', requireAuth, remove);`);
-    if (i % 3 === 0) await S.tool(A, 'Bash', { command: `git log --oneline -3 -- ${file}` }, 'a1b2c3d Fix pagination\n9f8e7d6 Add delete endpoint\n1234abc Initial routes');
     if (i === 5) await S.tool(A, 'Bash', { command: `npx ts-node scripts/check-route.ts ${file}` }, "Error: Cannot find module 'scripts/check-route.ts'", false);
-    await S.request(A, null);
-    await S.say(A, `${file}: 1 of 3 routes without an auth check (POST /).`);
+    await S.tool(A, 'Bash', { command: `npx vitest run test/routes/${name}.test.ts` }, ` ✓ test/routes/${name}.test.ts (3 tests) 412ms\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)`, true, rnd(3500, 9000));
+    await sleep(rnd(1200, 3000)); // thinking
+    await S.handback(A, `${file}: 1 of 3 routes without an auth check.\n\n| method | path | auth |\n|---|---|---|\n| GET | / | requireAuth |\n| POST | / | **missing** |\n| DELETE | /:id | requireAuth |`);
   }));
-  await Promise.all(files.slice(0, 4).map(async (file) => {
+  await Promise.all(files.slice(0, 4).map(async (file, i) => {
     const A = W(); const prompt = `Try to refute the finding: ${file} has no auth check on POST /. Also check global middleware in src/app.ts.`;
+    await sleep(i * 500);
     await S.request(A, prompt);
     await S.tool(A, 'Read', { file_path: '/repo/src/app.ts' }, "app.use(express.json());\napp.use('/api', apiRouter);   // no global auth");
-    await S.tool(A, 'Bash', { command: `curl -s -X POST localhost:3000/api/${path.basename(file, '.ts')} -o /dev/null -w '%{http_code}'` }, '201');
-    await S.say(A, 'Finding confirmed: a request without a token returns 201.');
+    await S.tool(A, 'Bash', { command: `curl -s -X POST localhost:3000/api/${path.basename(file, '.ts')} -o /dev/null -w '%{http_code}'` }, '201', true, rnd(2000, 4000));
+    await S.handback(A, `Finding confirmed: POST /api/${path.basename(file, '.ts')} without a token returns 201. There is no global auth middleware in src/app.ts.`);
   }));
+  await S.request({}, null, 'claude-opus-5-5');
   await S.say({}, '4 confirmed findings: POST routes in users, orders, admin and payments have no auth check.');
 }
 
@@ -120,54 +144,85 @@ async function docsSession(S) {
   await S.user('Find out why search on the docs site finds nothing for accented words like “café”, and propose a fix.');
   await S.request({}, null, 'claude-opus-5-5');
   await S.say({}, 'I\'ll look at this from three angles in parallel: index building, query normalization and the tests.');
-  const parent = 'main';
-  const sub = (prompt, type = 'Explore') => ({ A: { agent_id: 'a' + hex(8), _type: type }, prompt });
+  const sub = (prompt) => ({ A: { agent_id: 'a' + hex(8), _type: 'Explore' }, prompt });
   const jobs = [
     sub('Investigate how the search index is built in scripts/build-index.ts. Are words normalized (NFC/NFD, lowercase)?'),
     sub('Check src/search/query.ts: how is user input normalized before searching?'),
     sub('Find existing tests for search and run them.'),
   ];
-  for (const j of jobs) await S.tool({}, 'Agent', { subagent_type: 'Explore', description: j.prompt.slice(0, 40) }, '');
+  const calls = await S.start({}, jobs.map((j) => ['Agent', { subagent_type: 'Explore', description: j.prompt.slice(0, 40), prompt: j.prompt }]));
   await Promise.all(jobs.map(async ({ A, prompt }, i) => {
     await sleep(i * 300);
     await S.request(A, prompt, 'claude-haiku-5-5');
     if (i === 0) {
-      await S.tool(A, 'Read', { file_path: 'scripts/build-index.ts' }, "const words = text.toLowerCase().split(/\\W+/);\n// \\W splits on é, ï, ü!\nindex.add(words);");
-      await S.request(A, null, 'claude-haiku-5-5');
-      await S.say(A, 'Found it: split(/\\W+/) treats accented letters as separators – “café” becomes “caf”.');
+      await S.tool(A, 'Read', { file_path: 'scripts/build-index.ts' }, "const words = text.toLowerCase().split(/\\W+/);\n// \\W splits on é, ï, ü!\nindex.add(words);", true, 600);
+      await sleep(3500);
+      await S.handback(A, 'Found it: `split(/\\W+/)` treats accented letters as separators, so “café” is indexed as “caf”.');
     } else if (i === 1) {
-      await S.tool(A, 'Grep', { pattern: 'normalize', path: 'src/search' }, 'src/search/query.ts:12:  return q.normalize("NFD").toLowerCase();');
-      await S.say(A, 'The query is normalized to NFD, the index not at all – they don\'t match.');
+      await S.tool(A, 'Grep', { pattern: 'normalize', path: 'src/search' }, 'src/search/query.ts:12:  return q.normalize("NFD").toLowerCase();', true, 500);
+      await sleep(5000);
+      await S.handback(A, 'The query is normalized to NFD, the index not at all. The two never match for accented words.');
     } else {
-      await S.tool(A, 'Bash', { command: 'npm test -- search' }, ' PASS  test/search.test.ts\n  ✓ finds exact title (4 ms)\n  ✓ ranks headings higher (2 ms)\n\nTests: 2 passed, 2 total');
-      await S.say(A, 'There is no test with accented characters.');
+      await S.tool(A, 'Bash', { command: 'npm test -- search' }, ' PASS  test/search.test.ts\n  ✓ finds exact title (4 ms)\n  ✓ ranks headings higher (2 ms)\n\nTests: 2 passed, 2 total', true, 8000);
+      await sleep(1500);
+      await S.handback(A, 'Both search tests pass, but there is no test with accented characters.');
     }
+    await S.finish({}, calls[i], '');
   }));
   await S.request({}, null, 'claude-opus-5-5');
   await S.tool({}, 'Edit', { file_path: 'scripts/build-index.ts' }, '- const words = text.toLowerCase().split(/\\W+/);\n+ const words = text.normalize("NFC").toLowerCase().split(/[^\\p{L}\\p{N}]+/u);');
-  await S.say({}, 'Fix applied: index and query now use the same normalization, splitting by Unicode classes.');
+  await S.tool({}, 'Bash', { command: 'npm test' }, ' PASS  test/search.test.ts\n  ✓ finds exact title\n  ✓ ranks headings higher\n  ✓ finds “café” (new)\n\nTests: 3 passed, 3 total', true, 6000);
+  await S.say({}, 'Fix applied: index and query now use the same normalization, splitting by Unicode classes. Added a test for “café”.');
+}
+
+// ---------------------------------------------------------------- Project 3: background work
+async function mlSession(S) {
+  await S.user('Train the baseline and evaluate it on the holdout set.');
+  await S.request({}, null, 'claude-opus-5-5');
+  await S.say({}, 'Training runs in the background. Meanwhile one subagent prepares the holdout split, another waits for the checkpoint and evaluates it.');
+  await S.tool({}, 'Bash', { command: 'python train.py --config baseline.yaml --epochs 30', run_in_background: true }, 'Command running in background (id b7k2p9)', true, 60);
+  const prep = { agent_id: 'a' + hex(8), _type: 'general-purpose' }, ev = { agent_id: 'a' + hex(8), _type: 'general-purpose' };
+  const calls = await S.start({}, [['Agent', { description: 'Prepare the holdout split' }], ['Agent', { description: 'Evaluate the checkpoint' }]]);
+  await Promise.all([
+    (async () => {
+      await S.request(prep, 'Prepare a stratified 10 % holdout split of data/clean.parquet and write it to data/holdout.parquet.');
+      await S.tool(prep, 'Bash', { command: 'python scripts/split.py --holdout 0.1 --stratify label' }, 'train: 45 000 rows\nholdout: 5 000 rows\nwrote data/holdout.parquet', true, 9000);
+      await sleep(1500);
+      await S.handback(prep, 'Holdout split written: 5 000 of 50 000 rows (10 %), stratified by label.');
+      await S.finish({}, calls[0], '');
+    })(),
+    (async () => {
+      await sleep(400);
+      await S.request(ev, 'Wait until runs/baseline/last.pt exists, then evaluate it on data/holdout.parquet.');
+      await S.tool(ev, 'Bash', { command: 'sleep 24 && python eval.py --ckpt runs/baseline/last.pt --data data/holdout.parquet', run_in_background: true }, 'Command running in background (id c4m8x1)', true, 40);
+      await S.say(ev, 'The checkpoint is written in about 20 s. I started the evaluation in the background and wait for it.');
+      await sleep(24000);
+      await S.request(ev, null);
+      await S.tool(ev, 'Read', { file_path: 'runs/baseline/eval.json' }, '{ "accuracy": 0.913, "f1": 0.897, "auc": 0.958 }', true, 300);
+      await S.handback(ev, 'Holdout results of the baseline: accuracy 0.913, F1 0.897, AUC 0.958.');
+      await S.finish({}, calls[1], '');
+    })(),
+  ]);
+  await S.request({}, null, 'claude-opus-5-5');
+  await S.say({}, 'Baseline on the holdout set: accuracy 0.913, F1 0.897. Training keeps running in the background for the remaining epochs.');
 }
 
 (async () => {
   const shop = makeRepo('shop-backend', 'main');
   const docs = makeRepo('docs-site', 'fix/accent-search');
+  const ml = makeRepo('ml-pipeline', 'exp/baseline');
   // Accounts: default (Max) + Pro accounts in ~/.claude-pro1 … (if those dirs don't exist, limits stay empty)
   const H = os.homedir();
   const MAX = { configDir: path.join(H, '.claude'), email: 'max.mustermann@example.de' };
   const PRO1 = { configDir: path.join(H, '.claude-pro1'), email: 'max.privat@example.de' };
   const PRO2 = { configDir: path.join(H, '.claude-pro2'), email: 'mustermann.freelance@example.de' };
-  const idle = Session(shop, PRO2);
-  await idle.user('Briefly explain how the rate limits in src/middleware/limits.ts are configured.');
-  await idle.request({}, null, 'claude-opus-5-5');
-  await idle.tool({}, 'Read', { file_path: 'src/middleware/limits.ts' }, 'export const limits = { window: 60_000, max: 100 };');
-  await idle.say({}, '100 requests per minute are allowed, configured in src/middleware/limits.ts.');
-  await idle.statusline('rate-limit-explainer', 12, 93, 71);
-  console.log('Simulating two projects:', shop, docs);
-  const s1 = Session(shop, MAX), s2 = Session(docs, PRO1);
-  await s1.statusline('auth-audit', 9, 41, 62); await s2.statusline('accent-search', 7, 18, 34);
+  await limits(PRO2, 93, 71);
+  console.log('Simulating three projects:', shop, docs, ml);
+  const s1 = Session(shop, MAX), s2 = Session(docs, PRO1), s3 = Session(ml, MAX);
+  await s1.statusline('auth-audit', 9, 41, 62); await s2.statusline('accent-search', 7, 18, 34); await s3.statusline('train-baseline', 11, 41, 62);
   let five = 41;
-  const ticker = setInterval(() => { five += 1.5; s1.statusline('auth-audit', 18, Math.round(five), 63).catch(() => {}); }, FAST ? 300 : 2000);
-  await Promise.all([shopWorkflow(s1), docsSession(s2)]);
+  const ticker = setInterval(() => { five += 0.5; s1.statusline('auth-audit', 18, Math.round(five), 63).catch(() => {}); }, FAST ? 300 : 2000);
+  await Promise.all([shopWorkflow(s1), docsSession(s2), mlSession(s3)]);
   clearInterval(ticker);
   console.log('done');
 })().catch((e) => { console.error(e); process.exit(1); });

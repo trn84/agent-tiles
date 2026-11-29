@@ -10,19 +10,22 @@ A local live dashboard for [Claude Code](https://code.claude.com). It shows ever
 
 *Tessera* is Latin for a single stone of a mosaic. The project used to be called *agent-tiles*, and its folders, service and settings still use that name.
 
-![tessera dashboard](docs/screenshot.png)
+![tessera dashboard: three projects side by side, subagents at work and finishing with their results](docs/dashboard.gif)
 
 > Unofficial community project, not affiliated with or endorsed by Anthropic.
 
 ## Features
 
 - **One tab per project** (git repo), showing its branch and a status dot: green means working, yellow means a session is waiting for you.
+- **All projects side by side**: the *All* tab shows one column per session, with the main agent on top and its subagents stacked below. Columns scroll sideways, and each column scrolls on its own.
 - **One section per session**, showing its live state (*working*, *waiting for you · permission*, *ready*, *ended*), plus session name, model, context usage and cost.
 - **One tile per agent**: the main agent, subagents and every agent of a dynamic workflow (`ultracode`). Each tile shows:
   - the agent's prompt
   - a live feed of its tool calls with terminal output, file contents and diffs
   - its response text
   - tokens, cost and errors
+  - **what it is doing right now**, also between events: a running command with its elapsed time, a `sleep` with a progress bar, waiting for a background task, for its subagents or for you, or the model thinking
+- **Finished subagents** shrink to their final result (the full text, read from the subagent's transcript). Remove a tile with ✕, or all finished ones of a session with **clear N finished**; **N removed** in the session header brings them back.
 - **Tile layout**: a session's tiles share one grid. The main agent comes first and its subagents fill the row next to it before wrapping. Pipes run through the gaps from each subagent to its parent; they animate while the subagent works and turn red on errors.
   - **Collapse** a tile to its title bar (▾), or all tiles of a session at once (⊟ in the session header).
   - **Drag** a tile by its header to move it, and drag the corner to resize it. Tiles snap to the grid and to the edges of neighbouring tiles. Layout and collapsed state are remembered in the browser; *Settings → Reset layout* forgets them.
@@ -60,7 +63,7 @@ node setup.js install --no-shell       # no shell function (no account switching
 
 If a config dir already contains telemetry settings (for example because your company collects them centrally), that dir is skipped. Use `--force` to overwrite them, though you usually don't want that.
 
-Try it without real sessions: run `node server.js`, then `npm run demo`. The demo replays two made-up projects, one of them with a 13-agent workflow.
+Try it without real sessions: run `node server.js`, then `npm run demo`. The demo replays three made-up projects: a 13-agent workflow, a main agent with three subagents, and a training run in the background.
 
 ## Multiple accounts
 
@@ -75,7 +78,7 @@ CLAUDE_CONFIG_DIR="$HOME/.claude-pro-4" claude auth login
 
 Run it once in a terminal and log in with that account in the browser. You can also create the dir by hand (`mkdir ~/.claude-pro1`, then the command above) and run `node setup.js install` again, which picks it up.
 
-![Account menu](docs/accounts.png)
+![A project tab with a subagent waiting for a background task, clearing finished tiles, then the account menu](docs/accounts.gif)
 
 **Switch:** in the account menu, click **Activate** on an account. The choice is stored in `~/.claude-agent-tiles/active`, and the `claude` shell function reads it on every start. This means:
 - Every **newly started** `claude` in any terminal uses that account.
@@ -108,6 +111,8 @@ Limitations:
 | Tool calls, responses, cost, workflow membership | Claude Code [OpenTelemetry](https://code.claude.com/docs/en/monitoring-usage) events (`workflow.run_id`, `agent_id`) |
 | Terminal output, file contents, diffs | OpenTelemetry traces (beta), `OTEL_LOG_TOOL_CONTENT=1` |
 | A subagent's prompt | Start of its API request (`OTEL_LOG_RAW_API_BODIES=1`, inline, max 60 KB, nothing written to disk) |
+| Running tools (before their result) | Tool calls in the API response body (`OTEL_LOG_RAW_API_BODIES=1`) and `tool_decision` events |
+| A subagent's final result | Its transcript `<config dir>/projects/…/<session-id>/subagents/…/agent-<id>.jsonl` (internal format, read-only), since telemetry clips tool inputs |
 | Project of a session | The session file `<config dir>/projects/…/<session-id>.jsonl` (field `cwd`, internal format), the status line data and `claude agents --json`. The git root of that folder becomes the project. |
 | Live state (working / waiting / ready) | `claude agents --json`, polled every 6 s per active account |
 | 5-hour / weekly limits | `rate_limits` in the status line input |

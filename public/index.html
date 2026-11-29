@@ -150,7 +150,7 @@
   main.cols .sb { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
   main.cols .sh .pn { display: inline; }
   main.cols .sh .info { min-width: 0; flex-basis: 100%; order: 1; }
-  main.cols .sh .tcl { margin-left: auto; }
+  main.cols .sh .sid { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   main.cols > .empty { margin: 60px auto; }
   .sh .undis, .sh .clrdone { flex: none; }
   .sh .clrdone { color: var(--ok); }
@@ -169,23 +169,23 @@
   /* Activity row: what the agent is doing right now, also between events (running tool, sleep, waiting, thinking) */
   .tile.st-tool { --sc: var(--ok); } .tile.st-think { --sc: var(--text); } .tile.st-sleep { --sc: var(--user); }
   .tile.st-sub { --sc: var(--acc); } .tile.st-wait { --sc: var(--warn); } .tile.st-bg { --sc: var(--user); }
-  .act { display: none; position: relative; align-items: center; gap: 6px; margin-top: 5px; padding-bottom: 5px; font-size: 11.5px; }
-  .tile.has-act .act { display: flex; }
-  .tile.collapsed .act { display: none; }
-  .act .ai { flex: none; width: 12px; height: 12px; display: grid; place-items: center; color: var(--sc); font-size: 11px; line-height: 1; }
-  .act .al { flex: none; font-weight: 600; color: var(--sc); }
-  .act .ad { flex: 1; min-width: 0; color: var(--fg-2); font: 11px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .act .at { flex: none; color: var(--fg-2); font: 11px var(--mono); font-variant-numeric: tabular-nums; }
-  .act .ap { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 1px; background: var(--line); overflow: hidden; }
-  .act .ap i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 1px; background: var(--sc); }
-  .act:not(.det) .ap i { width: 35%; animation: indet 1.6s ease-in-out infinite; }
-  .tile.st-wait .act .ap i { animation: none; width: 100%; opacity: .6; }
+  .tact { display: none; position: relative; align-items: center; gap: 6px; margin-top: 5px; padding-bottom: 5px; font-size: 11.5px; }
+  .tile.has-act .tact { display: flex; }
+  .tile.collapsed .tact { display: none; }
+  .tact .ai { flex: none; width: 12px; height: 12px; display: grid; place-items: center; color: var(--sc); font-size: 11px; line-height: 1; }
+  .tact .al { flex: none; font-weight: 600; color: var(--sc); }
+  .tact .ad { flex: 1; min-width: 0; color: var(--fg-2); font: 11px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tact .at { flex: none; color: var(--fg-2); font: 11px var(--mono); font-variant-numeric: tabular-nums; }
+  .tact .ap { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 1px; background: var(--line); overflow: hidden; }
+  .tact .ap i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 1px; background: var(--sc); }
+  .tact:not(.det) .ap i { width: 35%; animation: indet 1.6s ease-in-out infinite; }
+  .tile.st-wait .tact .ap i { animation: none; width: 100%; opacity: .6; }
   @keyframes indet { from { left: -35%; } to { left: 100%; } }
   .spin { width: 10px; height: 10px; border: 2px solid var(--sc); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .tile.has-act .dot { background: var(--sc); }
   .tile.has-act:not(.main):not(.err) { border-color: color-mix(in srgb, var(--sc) 45%, var(--line)); }
-  @media (prefers-reduced-motion: reduce) { .spin, .act .ap i { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { .spin, .tact .ap i { animation: none !important; } }
   .sess.closed .sb { display: none; }
   .hint { color: var(--warn); font-size: 12px; padding: 4px 0 8px; }
   .runs { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 10px; color: var(--fg-3); font-size: 12px; }
@@ -511,7 +511,9 @@ function agentActivity(a) {
   }
   // No tool running: inside a turn the model is generating
   const last = a.feed[a.feed.length - 1];
-  const inTurn = a.isMain && s?.live ? st.cls === 'busy' : !!last && last.t !== 'text' && last.t !== 'note';
+  // Workflows, async agents and background commands return at once: the agent then waits, it doesn't think
+  const handedOff = last?.t === 'tool' && last.ok != null && (/^(Workflow|Agent|Task)$/.test(last.name || '') || isBgLaunch(last));
+  const inTurn = a.isMain && s?.live ? st.cls === 'busy' : !!last && last.t !== 'text' && last.t !== 'note' && !handedOff;
   if (inTurn && nowSrv() - a.lastSeen < 10 * 60000) return { k: 'think', label: 'thinking', detail: '', since: a.lastSeen };
   const bg = bgWait(a);
   if (bg) {
@@ -544,18 +546,21 @@ function agentVisible(a) {
 
 function render(full, changed) {
   const projs = projects();
-  if (S.proj !== '*' && !projs.some((p) => p.key === S.proj)) S.proj = projs[0]?.key || '*';
+  // The chosen tab stays remembered even while its project has no session yet (e.g. right after a restart): show All meanwhile
+  S.view = S.proj === '*' || projs.some((p) => p.key === S.proj) ? S.proj : '*';
   renderTabs(projs); renderKpis(projs); renderLimits(); renderAccount(); checkWaiting();
   const main = $('main');
   if (!S.sessions.size) { main.innerHTML = emptyHtml(); tileCache.clear(); return; }
   if (main.querySelector(':scope > .empty')) main.innerHTML = '';
-  main.classList.toggle('cols', S.proj === '*');
+  main.classList.toggle('cols', S.view === '*');
 
-  const shownProjs = S.proj === '*' ? projs : projs.filter((p) => p.key === S.proj);
+  // Columns ("All") keep a stable order (oldest first), so they don't jump around with every bit of activity
+  const cols = S.view === '*'; const born = (p) => Math.min(...p.sessions.map((s) => s.firstSeen));
+  const shownProjs = cols ? projs.slice().sort((a, b) => (a.key === 'unknown') - (b.key === 'unknown') || born(a) - born(b)) : projs.filter((p) => p.key === S.view);
   const keepP = new Set(); let prevP = null; const keepTiles = new Set();
   for (const p of shownProjs) {
-    const sess = p.sessions.filter((s) => S.showEnded || sessStatus(s).cls !== 'ended' || S.proj !== '*' && p.sessions.every((x) => sessStatus(x).cls === 'ended'))
-      .sort((a, b) => (sessStatus(a).cls === 'ended') - (sessStatus(b).cls === 'ended') || b.lastSeen - a.lastSeen);
+    const sess = p.sessions.filter((s) => S.showEnded || sessStatus(s).cls !== 'ended' || S.view !== '*' && p.sessions.every((x) => sessStatus(x).cls === 'ended'))
+      .sort((a, b) => (sessStatus(a).cls === 'ended') - (sessStatus(b).cls === 'ended') || (cols ? a.firstSeen - b.firstSeen : b.lastSeen - a.lastSeen));
     if (!sess.length) continue;
     keepP.add(p.key);
     const pel = keyed(main, '.proj', p.key, () => { const e = document.createElement('section'); e.className = 'proj'; e.innerHTML = '<h1></h1><div class="ss"></div>'; return e; });
@@ -638,7 +643,7 @@ function renderSession(el, s, full, changed, keepTiles) {
     grid.innerHTML = '<svg class="pipes" aria-hidden="true"></svg>';
     gs.appendChild(grid); gridRO.observe(grid);
   }
-  grid._col = S.proj === '*';
+  grid._col = S.view === '*';
   let pt = grid.querySelector(':scope > svg.pipes');
   for (const a of visible) {
     keepTiles.add(a.key);
@@ -843,7 +848,7 @@ function tileGesture(ev, c, mode) {
 const feedRO = new ResizeObserver((ents) => { if (!cfg.autoscroll) return; for (const e of ents) if (e.target._c?.stick) e.target.scrollTop = e.target.scrollHeight; });
 
 function buildTile(c, a) {
-  c.el.innerHTML = '<div class="th" title="Click: full feed · Drag: move"><div class="t1"><button class="cl" title="Collapse">▾</button><span class="dot"></span><div class="title"></div><div class="nums"></div><button class="x" title="Remove this tile (the session header can bring it back)">✕</button></div><div class="meta"></div><div class="act"><span class="ai"></span><span class="al"></span><span class="ad"></span><span class="at"></span><div class="ap"><i></i></div></div></div><div class="prompt"></div><div class="res"></div><div class="feed-wrap"><div class="feed"></div><button class="jump" title="Scroll to the newest entry">↓ latest</button></div><div class="rz" title="Drag to resize"></div>';
+  c.el.innerHTML = '<div class="th" title="Click: full feed · Drag: move"><div class="t1"><button class="cl" title="Collapse">▾</button><span class="dot"></span><div class="title"></div><div class="nums"></div><button class="x" title="Remove this tile (the session header can bring it back)">✕</button></div><div class="meta"></div><div class="tact"><span class="ai"></span><span class="al"></span><span class="ad"></span><span class="at"></span><div class="ap"><i></i></div></div></div><div class="prompt"></div><div class="res"></div><div class="feed-wrap"><div class="feed"></div><button class="jump" title="Scroll to the newest entry">↓ latest</button></div><div class="rz" title="Drag to resize"></div>';
   const th = c.el.querySelector('.th');
   th.addEventListener('click', (ev) => { if (c.dragged) { c.dragged = false; return; } if (!ev.target.closest('.cl, .x')) openDetail(a.key); });
   th.addEventListener('pointerdown', (ev) => { c.dragged = false; if (ev.button !== 0 || ev.target.closest('.cl, .x')) return; ev.preventDefault(); tileGesture(ev, c, 'move'); });
@@ -884,7 +889,7 @@ function showActivity(c, act) {
   if (c.stCls !== cls) { if (c.stCls) c.el.classList.remove(c.stCls); if (cls) c.el.classList.add(cls); c.stCls = cls; }
   c.el.classList.toggle('has-act', !!act);
   if (!act) return;
-  const box = c.el.querySelector('.act'); const n = nowSrv(); const el = (s) => box.querySelector(s);
+  const box = c.el.querySelector('.tact'); const n = nowSrv(); const el = (s) => box.querySelector(s);
   if (el('.ai').innerHTML !== ACT_ICON[act.k]) el('.ai').innerHTML = ACT_ICON[act.k];
   const lbl = act.label + (act.more ? ` +${act.more}` : ''); if (el('.al').textContent !== lbl) el('.al').textContent = lbl;
   if (el('.ad').textContent !== act.detail) { el('.ad').textContent = act.detail; el('.ad').title = act.detail; }
@@ -960,7 +965,7 @@ function projDot(p) {
   return '';
 }
 function renderTabs(projs) {
-  const tab = (key, inner, title) => `<button class="tab ${S.proj === key ? 'sel' : ''}" data-k="${esc(key)}" title="${esc(title || '')}">${inner}</button>`;
+  const tab = (key, inner, title) => `<button class="tab ${S.view === key ? 'sel' : ''}" data-k="${esc(key)}" title="${esc(title || '')}">${inner}</button>`;
   const html = tab('*', `<span class="nm">All</span><span class="n">${projs.length}</span>`, 'All projects') + projs.map((p) => {
     const live = p.sessions.filter((s) => sessStatus(s).cls !== 'ended').length;
     const br = [...new Set(p.sessions.filter((s) => sessStatus(s).cls !== 'ended').map((s) => s.branch).filter(Boolean))].slice(0, 2).join(', ');
@@ -1159,7 +1164,7 @@ function checkWaiting() {
 }
 
 function renderKpis(projs) {
-  const sids = new Set((S.proj === '*' ? projs : projs.filter((p) => p.key === S.proj)).flatMap((p) => p.sessions.map((s) => s.id)));
+  const sids = new Set((S.view === '*' ? projs : projs.filter((p) => p.key === S.view)).flatMap((p) => p.sessions.map((s) => s.id)));
   let act = 0, cost = 0, n = 0, wait = 0;
   for (const a of S.agents.values()) { if (!sids.has(a.sessionId)) continue; if (!a.isMain) n++; if (isActive(a)) act++; cost += a.cost; }
   for (const id of sids) if (sessStatus(S.sessions.get(id)).cls === 'wait') wait++;

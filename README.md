@@ -33,6 +33,7 @@ A local live dashboard for [Claude Code](https://code.claude.com). It shows ever
   - **Drag** a tile by its header to move it, and drag the corner to resize it. Tiles snap to the grid and to the edges of neighbouring tiles. Layout and collapsed state are remembered in the browser; *Settings → Reset layout* forgets them.
 - **Usage limits** (top right): the 5-hour and weekly limit of the active account. Each bar has a pace marker showing how much of the window has already passed.
 - **Multiple accounts**: switch the account used by newly started `claude` sessions with one click. You can also add accounts and see the limits of every account side by side.
+- **Phone layout**: on a narrow screen the page shows only the tabs of projects with a running session and the 5-hour limit on top, and per session the main agent with its subagents stacked below. Add `?mobile=1` or `?mobile=0` to the URL to force it on or off. To open it on the go, see [Open it from your phone](#open-it-from-your-phone).
 - Zero dependencies (Node ≥ 18). It runs on `127.0.0.1` and keeps everything in memory (except the last known usage limits).
 
 ## Quick start
@@ -137,7 +138,18 @@ Optionally, you can pin a session to a project with a custom resource attribute,
 
 - With these settings, the prompts, file contents, commands and output of **all** sessions go to the dashboard, possibly including secrets. The server listens on `127.0.0.1` only and keeps data in memory. Sessions are forgotten after 12 quiet hours. If the dashboard isn't running, Claude Code simply drops the data.
 - Never point these variables at a remote backend.
-- Mutating API calls (switching accounts, adding accounts, clearing data) require a custom header and a localhost origin, so other websites open in your browser can't trigger them.
+- Mutating API calls (switching accounts, adding accounts, clearing data) require a custom header and a localhost origin, so other websites open in your browser can't trigger them. Your machine's own Tailscale name and any origins in `ALLOWED_ORIGINS` are allowed too (see [Open it from your phone](#open-it-from-your-phone)).
+
+## Open it from your phone
+
+With [Tailscale](https://tailscale.com) on your PC and your phone, you can open the dashboard on the go without exposing it to the internet:
+
+```bash
+sudo tailscale serve --bg 4318      # once; survives reboots ('sudo tailscale set --operator=$USER' drops the sudo)
+tailscale serve status              # shows the address, e.g. https://my-pc.tail1234.ts.net
+```
+
+The server stays on `127.0.0.1`; Tailscale forwards HTTPS from your tailnet only. The page switches to its phone layout by itself. On start the server asks `tailscale status` for this machine's name and accepts that origin for account switching and the other buttons (`TAILSCALE_ORIGIN=0` turns this off). Use `serve`, never `funnel`: funnel puts the page on the public internet, and the dashboard has no login. Turn it off with `sudo tailscale serve --https=443 off`.
 
 ## Limitations
 
@@ -161,7 +173,7 @@ npm run demo              # replay demo data (add --fast to speed it up)
 | `statusline.js` | status line forwarder (limits per account, your own status line keeps working) |
 | `test/simulate.js` | demo data generator |
 
-Server environment variables: `PORT`, `HOST`, `CLAUDE_BIN` (path to `claude`), `POLL_SESSIONS=0` (no `claude agents` / `auth status` polling).
+Server environment variables: `PORT`, `HOST`, `CLAUDE_BIN` (path to `claude`), `POLL_SESSIONS=0` (no `claude agents` / `auth status` polling), `ALLOWED_ORIGINS` (extra comma-separated origins for mutating calls), `TAILSCALE_ORIGIN=0` (don't allow this machine's tailnet origin).
 
 ## Tested
 

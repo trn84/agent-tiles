@@ -25,6 +25,8 @@ const BODIES_DIR = path.resolve(process.env.BODIES_DIR || path.join(os.homedir()
 const KEEP_BODIES = process.env.KEEP_BODIES === '1';
 const CLAUDE_BIN = process.env.CLAUDE_BIN || 'claude';
 const POLL_SESSIONS = process.env.POLL_SESSIONS !== '0';   // "claude agents --json" for live status
+// Extra origins allowed to make mutating API calls (comma-separated, e.g. https://pc.example.ts.net)
+const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS || '').split(',').map(o => o.trim().replace(/\/+$/, '')).filter(Boolean));
 const MAX_FEED = 300;            // entries kept per agent
 const MAX_OUTPUT = 16 * 1024;    // stored output per tool call
 const TILE_FEED = 80;            // default entries per tile in the live stream (client may ask for 10..MAX_FEED)
@@ -842,7 +844,7 @@ const server = http.createServer(async (req, res) => {
     // Protection against other websites calling localhost: mutating calls need a custom header + matching origin
     if (req.method === 'POST' && url.pathname.startsWith('/api/') && url.pathname !== '/api/statusline') {
       const origin = req.headers.origin;
-      const okOrigin = !origin || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+      const okOrigin = !origin || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || allowedOrigins.has(origin);
       if (req.headers['x-agent-tiles'] !== '1' || !okOrigin) { res.writeHead(403); return res.end('{"error":"forbidden"}'); }
     }
     if (req.method === 'POST' && url.pathname.startsWith('/api/accounts/')) {
@@ -905,8 +907,24 @@ server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') { console.error(`Port ${PORT} is in use – is the dashboard already running? (other port: PORT=4400 node server.js)`); process.exit(1); }
   throw e;
 });
+// Opened through "tailscale serve" (https://<machine>.<tailnet>.ts.net), the page has that origin.
+// Only this machine's own tailnet name is allowed; ts.net names can't be pointed at localhost from outside.
+function allowTailnetOrigin() {
+  if (process.env.TAILSCALE_ORIGIN === '0') return;
+  execFile('tailscale', ['status', '--json'], { timeout: 10000, windowsHide: true }, (err, stdout) => {
+    if (err) return;
+    try {
+      const name = String(JSON.parse(stdout)?.Self?.DNSName || '').replace(/\.$/, '');
+      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/i.test(name)) return;
+      allowedOrigins.add(`https://${name.toLowerCase()}`);
+      console.log(`Tailnet origin:         https://${name.toLowerCase()}  (via "tailscale serve --bg ${PORT}")`);
+    } catch {}
+  });
+}
+
 server.listen(PORT, HOST, () => {
   console.log(`tessera running:        http://localhost:${PORT}/`);
   console.log(`OTLP endpoint:          http://localhost:${PORT}  (protocol http/json)`);
   console.log(`Session status:         ${POLL_SESSIONS ? `"${CLAUDE_BIN} agents --json" every 6 s` : 'off'}`);
+  allowTailnetOrigin();
 });

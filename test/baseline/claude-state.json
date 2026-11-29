@@ -74,6 +74,7 @@
     }
   ],
   "activeDir": "<HOME>/.claude",
+  "agentLimits": {},
   "stats": {
     "logs": 17,
     "spans": 2,
@@ -225,7 +226,7 @@
         {
           "t": "note",
           "ts": 1767258001000,
-          "text": "Subagent finished: Explore \u00b7 1 Tools \u00b7 4 s"
+          "text": "Subagent finished: Explore · 1 Tools · 4 s"
         },
         {
           "t": "note",

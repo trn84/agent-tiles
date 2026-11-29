@@ -430,6 +430,16 @@ function ingestUsage(ag, u = {}) {
   dirty.add(ag.key);
 }
 
+// Plan limits of a non-Claude agent: l = { fiveHour, sevenDay, extra, plan, reached }, windows { pct, resetsAt (ms), minutes }.
+// The reading with the newest ts wins, so replaying old files in any order is safe.
+const agentLimits = {}; // agent -> { ...l, at }
+function ingestLimits(agent, l, ts) {
+  const at = Number(ts) || now();
+  if (!agent || !l || typeof l !== 'object' || (agentLimits[agent] && agentLimits[agent].at > at)) return;
+  agentLimits[agent] = { fiveHour: l.fiveHour || null, sevenDay: l.sevenDay || null, extra: l.extra || [], plan: l.plan || null, reached: l.reached || null, at };
+  dirtyMeta = true;
+}
+
 // Tool call, created or merged by id: t = { id, ts, seq, name, input, summary, ok, ms, error, output, outputKind, srcTrunc }
 function ingestTool(ag, t) {
   const e = upsertTool(ag, t.id || null, t.ts || now());
@@ -844,7 +854,7 @@ function sessionSummary(s) {
 }
 function meta() {
   return { sessions: [...sessions.values()].map(sessionSummary), runs: [...runs.values()].map(runSummary),
-           accounts: [...accounts.values()].map(accountSummary), activeDir: activeDir(),
+           accounts: [...accounts.values()].map(accountSummary), activeDir: activeDir(), agentLimits,
            stats: { ...stats, polling: POLL_SESSIONS, platform: process.platform } };
 }
 function snapshot(tileFeed = TILE_FEED) { return { now: now(), ...meta(), agents: [...agents.values()].map((a) => agentSummary(a, false, tileFeed)) }; }
@@ -882,7 +892,7 @@ const ADAPTERS = (() => {
       if (typeof factory !== 'function') continue;
       let name = path.basename(f, '.js');
       const ctx = {
-        ingest: { agent: ingestAgent, session: ingestSession, feed: ingestFeed, usage: ingestUsage, tool: ingestTool },
+        ingest: { agent: ingestAgent, session: ingestSession, feed: ingestFeed, usage: ingestUsage, tool: ingestTool, limits: ingestLimits },
         util: { attrsToObj, anyValue, nanoToMs, clip, safeJson, isRedacted, toolSummary, findGitRoot, now },
         get stats() { return adapterStats(name); },
         HOME, MAX_OUTPUT, env: process.env,

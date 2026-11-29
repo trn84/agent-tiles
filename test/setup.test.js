@@ -266,7 +266,7 @@ test('migration: install moves the old data dir, links it and updates every refe
   assert.strictEqual(r.code, 0, r.out);
   assert.match(r.out, /0\. Move /);
   // data kept
-  assert.deepStrictEqual(JSON.parse(s.read('.tessera/accounts.json')), [{ dir: s.p('.claude'), label: 'Max' }]);
+  assert.deepStrictEqual(JSON.parse(s.read('.tessera/accounts.json')).filter((r) => r.agent !== 'codex'), [{ dir: s.p('.claude'), label: 'Max' }]);
   assert.strictEqual(s.read('.tessera/active'), s.p('.claude') + '\n');
   assert.strictEqual(s.read('.tessera/limits.json'), '{"x":{"at":1}}');
   assert.strictEqual(s.state().agents.codex.file, s.p('.codex/config.toml'));
@@ -350,4 +350,57 @@ test('autostart files use the tessera names and the new data dir', async (t) => 
   // Windows Startup script
   assert.strictEqual(a.vbs, `CreateObject("WScript.Shell").Run """${process.execPath}"" ""${app}""", 0, False\r\n`);
   for (const txt of [a.unitFile, a.plist, a.vbs]) assert.doesNotMatch(txt, /\.claude-agent-tiles|claude-agent-tiles\.service/);
+});
+
+// ---------------------------------------------------------------- Codex accounts (one CODEX_HOME each)
+test('codex accounts: configure --codex <dir>, use --codex, codex() shell function and uninstall', async (t) => {
+  const s = await sandbox(t);
+  s.write('.codex/config.toml', 'model = "o3"\n');
+  s.write('.bashrc', 'export A=1\n');
+  let r = s.run('install', '--no-autostart', '--codex');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /Shell functions "claude" and "codex"/);
+  const rc = s.read('.bashrc');
+  assert.match(rc, /function codex \{/); assert.match(rc, /\$HOME\/\.tessera\/active-codex/);
+  // a second Codex home, as the dashboard's "Add account" does
+  r = s.run('configure', s.p('.codex-work'), '--codex');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(s.read('.codex-work/config.toml'), /# >>> tessera: Codex telemetry >>>/);
+  assert.ok(!fs.existsSync(s.p('.codex-work/settings.json')), 'no Claude settings in a Codex home');
+  assert.ok(!fs.existsSync(s.p('.codex/settings.json')), 'no Claude settings in a Codex home');
+  assert.deepStrictEqual(Object.keys(s.state().codexHomes), [s.p('.codex-work')]);
+  assert.strictEqual(s.state().agents.codex.file, s.p('.codex/config.toml'), 'the main home keeps its own record');
+  const reg = JSON.parse(s.read('.tessera/accounts.json'));
+  assert.ok(reg.some((x) => x.agent === 'codex' && x.dir === s.p('.codex-work') && x.label === 'work'), JSON.stringify(reg));
+  // use --codex
+  r = s.run('use', 'work', '--codex');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.strictEqual(s.read('.tessera/active-codex'), s.p('.codex-work') + '\n');
+  assert.notStrictEqual(s.read('.tessera/active'), s.p('.codex-work') + '\n', 'the Claude account is unchanged');
+  assert.match(s.run('status').out, /Codex accounts:[\s\S]*● work\s+\S+\.codex-work\s+configured/);
+  // the codex() function picks the active home (a fake codex prints its CODEX_HOME)
+  s.write('bin/codex', '#!/bin/sh\necho "CODEX_HOME=$CODEX_HOME"\n', 0o755);
+  const sh = require('child_process').spawnSync('bash', ['-c', `source "${s.p('.bashrc')}"; codex`], { env: { HOME: s.home, PATH: s.p('bin') + ':/usr/bin:/bin' }, encoding: 'utf8' });
+  assert.strictEqual(sh.stdout.trim(), 'CODEX_HOME=' + s.p('.codex-work'), sh.stderr);
+  // a later install without --codex keeps codex()
+  r = s.run('install', '--no-autostart');
+  assert.match(s.read('.bashrc'), /function codex \{/);
+  // uninstall removes the block from every Codex home and the active-codex file
+  r = s.run('uninstall');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.strictEqual(s.read('.codex/config.toml'), 'model = "o3"\n');
+  assert.ok(!fs.existsSync(s.p('.codex-work/config.toml')), 'setup had created it');
+  assert.ok(!fs.existsSync(s.p('.tessera/active-codex')));
+  assert.doesNotMatch(s.read('.bashrc'), /tessera|function codex/);
+});
+
+test('codex accounts: Claude setup never configures a Codex home from the registry', async (t) => {
+  const s = await sandbox(t);
+  s.write('.codex-x/config.toml', '');
+  s.write('.tessera/accounts.json', JSON.stringify([{ agent: 'codex', dir: s.p('.codex-x'), label: 'x' }]));
+  const r = s.run(...INSTALL);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /\.codex-x/);
+  assert.ok(!fs.existsSync(s.p('.codex-x/settings.json')));
+  assert.ok(JSON.parse(s.read('.tessera/accounts.json')).some((x) => x.agent === 'codex' && x.dir === s.p('.codex-x')), 'the Codex entry is kept');
 });

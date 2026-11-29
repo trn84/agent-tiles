@@ -61,6 +61,7 @@
   ],
   "accounts": [
     {
+      "agent": "claude",
       "dir": "<HOME>/.claude",
       "label": "Default",
       "auth": null,
@@ -74,6 +75,7 @@
     }
   ],
   "activeDir": "<HOME>/.claude",
+  "activeCodexDir": "<HOME>/.codex",
   "agentLimits": {},
   "stats": {
     "logs": 17,

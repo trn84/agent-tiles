@@ -110,6 +110,9 @@
   .login { margin: 8px 0 0 43px; font-size: 12px; color: var(--fg-2); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .login code, .hint2 code { font: 11.5px var(--mono); background: var(--code-bg); padding: 3px 7px; border-radius: 5px; color: var(--fg); word-break: break-all; }
   .mf { padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+  #addAgent { font: inherit; font-size: 12px; background: var(--bg); color: var(--fg); border: 1px solid var(--line-2); border-radius: 6px; padding: 3px 4px; }
+  .menu .mh .ab { vertical-align: -2px; margin-right: 4px; text-transform: none; }
+  .arow .dim { color: var(--fg-3); }
   .mf form { display: flex; gap: 6px; }
   .mf input { flex: 1; background: var(--code-bg); border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 8px; }
   .hint2 { color: var(--fg-3); font-size: 11.5px; margin-top: 8px; }
@@ -680,7 +683,7 @@ function renderSession(el, s, full, changed, keepTiles) {
   el.querySelector('.sid').title = 'Session-ID ' + s.id;
   const sub = s.cwd && s.gitRoot && s.cwd !== s.gitRoot ? s.cwd.slice(s.gitRoot.length + 1) : '';
   const acc = accountOf(s.accountDir);
-  const accChip = kind === 'claude' && S.accounts.length > 1 && (acc || s.email) ? `<span class="achip${acc?.active ? '' : ' other'}" title="${esc((acc?.auth?.email || s.email || '') + (acc ? '\n' + acc.dir : ''))}">${esc(acc ? accName(acc) : s.email)}</span>` : null;
+  const accChip = (kind === 'claude' || kind === 'codex') && accountsOf(kind).length > 1 && (acc || s.email) ? `<span class="achip${acc?.active ? '' : ' other'}" title="${esc((acc?.auth?.email || s.email || '') + (acc ? '\n' + acc.dir : ''))}">${esc(acc ? accName(acc) : s.email)}</span>` : null;
   const bits = [accChip, s.branch ? '⎇ ' + s.branch : null, sub ? '/' + sub : null,
     s.model ? esc(s.model) : null, s.ctxPct != null ? `context ${Math.round(s.ctxPct)}%` : null, 'since ' + clock(s.firstSeen),
     `${ags.filter((a) => !a.isMain).length} subagents` + (act ? ` · <i>${act} active</i>` : ''), fmtCost(cost),
@@ -1092,8 +1095,11 @@ function limHtml(el, label, w, windowMs, at) {
 }
 const limInline = (label, w, windowMs, at) => { const p = limParts(label, w, windowMs, at); return `<span class="${p.cls}" title="${esc(p.tip)}">${p.html}</span>`; };
 
-const activeAccount = () => S.accounts.find((a) => a.active) || S.accounts.find((a) => a.isDefault) || null;
-const accountOf = (dir) => S.accounts.find((a) => a.dir === dir) || null;
+// Accounts of one agent (Claude Code or Codex); entries without agent come from an older server and are Claude
+const accountsOf = (agent) => S.accounts.filter((a) => (a.agent || 'claude') === agent);
+const activeAccount = (agent = 'claude') => accountsOf(agent).find((a) => a.active) || accountsOf(agent).find((a) => a.isDefault) || null;
+const accountOf = (dir, agent) => S.accounts.find((a) => a.dir === dir && (!agent || (a.agent || 'claude') === agent)) || null;
+const shortDir = (d) => d.replace(/^.*\/(\.(claude|codex)[^/]*)$/, '~/$1');
 const PLAN = { max: 'Max', pro: 'Pro', team: 'Team', enterprise: 'Enterprise', free: 'Free' };
 const planName = (a) => (a?.auth?.plan ? (PLAN[String(a.auth.plan).toLowerCase()] || a.auth.plan) : null);
 const accName = (a) => a ? (a.label || 'Account') : 'Account';
@@ -1107,7 +1113,7 @@ function renderCodexLimits() {
   const els = ['limC5', 'limC7', 'limCx', 'limCr'].map($);
   if (!show) { els.forEach((e) => { e.style.display = 'none'; }); return; }
   const extra = C.extra && C.extra[0];
-  const info = '\nCodex' + (C.plan ? ' · plan ' + C.plan : '');
+  const info = '\nCodex' + (C.account ? ' · account ' + C.account : '') + (C.plan ? ' · plan ' + C.plan : '');
   const put = (el, label, w, ms) => {
     const p = limParts(label, w, ms, C.at);
     el.style.display = '';
@@ -1152,7 +1158,9 @@ function renderAccount() {
     off = !au?.loggedIn;
     const who = au?.loggedIn ? (au.email || 'logged in') : 'not logged in';
     html = `<span class="av">${avatar(a)}</span><span class="nm2">${esc(accName(a))}</span><span class="em">${esc(who)}</span>${plan ? `<span class="plan">${esc(plan)}</span>` : ''}<span class="car2">▾</span>`;
-    tip = `Active account for newly started sessions: ${accName(a)}\n${a.dir}` + (au?.org ? `\nOrganization: ${au.org}` : '') + '\nClick to switch';
+    const cx = accountsOf('codex').length ? activeAccount('codex') : null;
+    tip = `Active account for newly started sessions: ${accName(a)}\n${a.dir}` + (au?.org ? `\nOrganization: ${au.org}` : '') +
+      (cx ? `\nCodex: ${accName(cx)} (${cx.dir})` : '') + '\nClick to switch';
   }
   const cls = 'acct' + (off ? ' off' : '') + (S.menuOpen ? ' open' : '');
   if (el.className !== cls) el.className = cls;
@@ -1161,29 +1169,53 @@ function renderAccount() {
   if (S.menuOpen) renderAccountMenu();
 }
 
+const btnAttrs = (a) => `data-dir="${esc(a.dir)}" data-agent="${esc(a.agent || 'claude')}"`;
+const loginBox = (a, au) => (S.loginFor === a.dir ? `<div class="login">Run in a terminal, then log in in the browser${au.email ? '' : ' (with the intended account)'}:<code>${esc(a.loginCommand)}</code><button class="btn sm" data-act="copy" data-cmd="${esc(a.loginCommand)}">Copy</button></div>` : '');
+// A Codex account: identity from its telemetry and limit data, limits from its own session files
+function codexRow(a) {
+  const au = a.auth || {}; const L = a.limits || {};
+  const btns = [];
+  if (!a.active) btns.push(`<button class="btn sm pri" data-act="activate" ${btnAttrs(a)}>Activate</button>`);
+  if (!a.configured) btns.push(`<button class="btn sm" data-act="setup" ${btnAttrs(a)} title="Add the tessera telemetry block to config.toml of this Codex home">Set up</button>`);
+  btns.push(`<button class="btn sm" data-act="login" ${btnAttrs(a)}>Log in …</button>`);
+  btns.push(`<button class="btn sm ghost" data-act="rename" ${btnAttrs(a)} title="Rename">✎</button>`);
+  const warn = !a.configured ? '<span class="wn">not set up – no live tiles</span>' : '';
+  const extra = (L.extra || []).map((w) => limInline(winLabel(w.minutes), w, w.minutes ? w.minutes * 60000 : null, L.at)).join('');
+  return `<div class="arow${a.active ? ' act' : ''}">
+    <div class="ar1"><span class="sel-dot">${a.active ? '●' : '○'}</span><span class="av">${avatar(a)}</span>
+      <div class="who"><div><b>${esc(accName(a))}</b>${au.plan ? ` <span class="plan">${esc(au.plan)}</span>` : ''}${a.sessionsLive ? ` <span class="ses">${a.sessionsLive} Session${a.sessionsLive > 1 ? 's' : ''} active</span>` : ''}</div>
+        <div class="sub">${au.email ? esc(au.email) : '<span class="dim">email appears with the first session</span>'} · <span class="dir">${esc(shortDir(a.dir))}</span></div></div>
+      <div class="btns">${btns.join('')}</div></div>
+    <div class="ar2">${L.fiveHour || L.sevenDay ? limInline('5 h', L.fiveHour, 5 * 3600000, L.at) + limInline('Week', L.sevenDay, 7 * 24 * 3600000, L.at) + extra : '<span class="dim">no limits yet – they arrive with the first Codex response</span>'}${L.reached ? `<span class="wn">limit reached: ${esc(String(L.reached).replace(/_/g, ' '))}</span>` : ''}${warn}</div>
+    ${loginBox(a, au)}
+  </div>`;
+}
 function renderAccountMenu() {
   const m = $('acctMenu');
-  const rows = S.accounts.map((a) => {
+  const rows = accountsOf('claude').map((a) => {
     const au = a.auth || {}; const plan = planName(a); const L = a.limits || {};
     const btns = [];
-    if (!a.active) btns.push(`<button class="btn sm pri" data-act="activate" data-dir="${esc(a.dir)}">Activate</button>`);
-    if (!a.configured) btns.push(`<button class="btn sm" data-act="setup" data-dir="${esc(a.dir)}" title="Add telemetry and the status line to this account dir">Set up</button>`);
-    if (!au.loggedIn) btns.push(`<button class="btn sm" data-act="login" data-dir="${esc(a.dir)}">Log in …</button>`);
-    btns.push(`<button class="btn sm ghost" data-act="rename" data-dir="${esc(a.dir)}" title="Rename">✎</button>`);
+    if (!a.active) btns.push(`<button class="btn sm pri" data-act="activate" ${btnAttrs(a)}>Activate</button>`);
+    if (!a.configured) btns.push(`<button class="btn sm" data-act="setup" ${btnAttrs(a)} title="Add telemetry and the status line to this account dir">Set up</button>`);
+    if (!au.loggedIn) btns.push(`<button class="btn sm" data-act="login" ${btnAttrs(a)}>Log in …</button>`);
+    btns.push(`<button class="btn sm ghost" data-act="rename" ${btnAttrs(a)} title="Rename">✎</button>`);
     const warn = !a.configured ? '<span class="wn">not set up – no tiles/limits</span>' : !a.statusLine ? '<span class="wn">no limits (status line)</span>' : '';
     return `<div class="arow${a.active ? ' act' : ''}">
       <div class="ar1"><span class="sel-dot">${a.active ? '●' : '○'}</span><span class="av">${avatar(a)}</span>
         <div class="who"><div><b>${esc(accName(a))}</b>${plan ? ` <span class="plan">${esc(plan)}</span>` : ''}${a.sessionsLive ? ` <span class="ses">${a.sessionsLive} Session${a.sessionsLive > 1 ? 's' : ''} active</span>` : ''}</div>
-          <div class="sub">${au.loggedIn ? esc(au.email || 'logged in') + (au.org ? ' · ' + esc(au.org) : '') : '<span class="wn">not logged in</span>'} · <span class="dir">${esc(a.dir.replace(/^.*\/(\.claude[^/]*)$/, '~/$1'))}</span></div></div>
+          <div class="sub">${au.loggedIn ? esc(au.email || 'logged in') + (au.org ? ' · ' + esc(au.org) : '') : '<span class="wn">not logged in</span>'} · <span class="dir">${esc(shortDir(a.dir))}</span></div></div>
         <div class="btns">${btns.join('')}</div></div>
       <div class="ar2">${limInline('5 h', L.fiveHour, 5 * 3600000, L.at)}${limInline('Week', L.sevenDay, 7 * 24 * 3600000, L.at)}${warn}</div>
-      ${S.loginFor === a.dir ? `<div class="login">Run in a terminal, then log in in the browser${au.email ? '' : ' (with the intended account)'}:<code>${esc(a.loginCommand)}</code><button class="btn sm" data-act="copy" data-cmd="${esc(a.loginCommand)}">Copy</button></div>` : ''}
+      ${loginBox(a, au)}
     </div>`;
   }).join('');
-  const html = `<div class="mh">Account for new sessions</div>${rows || '<div class="sub" style="padding:10px 14px">No accounts found.</div>'}
+  const cx = accountsOf('codex');
+  const cxRows = cx.map(codexRow).join('');
+  const html = `<div class="mh">${badgeHtml('claude')} Claude Code · account for new sessions</div>${rows || '<div class="sub" style="padding:10px 14px">No accounts found.</div>'}
+    ${cx.length ? `<div class="mh">${badgeHtml('codex')} Codex · account for new sessions</div>${cxRows}` : ''}
     <div class="mf">
-      <form id="addAcc"><input id="addLabel" placeholder="Name for a new account, e.g. Pro 4" maxlength="40"><button class="btn sm" type="submit">+ Add account</button></form>
-      <div class="hint2">Applies to every <b>newly started</b> <code>claude</code> in a terminal (open a new terminal after setup). Running sessions keep their account. The desktop app always uses the default account.</div>
+      <form id="addAcc"><input id="addLabel" placeholder="Name for a new account, e.g. Pro 4" maxlength="40"><select id="addAgent" title="Agent of the new account"><option value="claude">Claude Code</option><option value="codex"${S.addAgent === 'codex' ? ' selected' : ''}>Codex</option></select><button class="btn sm" type="submit">+ Add account</button></form>
+      <div class="hint2">Applies to every <b>newly started</b> <code>claude</code>${cx.length ? ' or <code>codex</code>' : ''} in a terminal (open a new terminal after setup). Running sessions keep their account. The desktop apps always use the default account.</div>
       ${S.menuMsg ? `<div class="msg">${esc(S.menuMsg)}</div>` : ''}
     </div>`;
   if (m.dataset.h !== html) {
@@ -1211,22 +1243,24 @@ $('acctMenu').addEventListener('click', async (ev) => {
   ev.stopPropagation(); // keep the menu open even if it re-renders on click
   const b = ev.target.closest('button[data-act]'); if (!b) return;
   ev.preventDefault();
-  const dir = b.dataset.dir; const a = accountOf(dir);
+  const dir = b.dataset.dir; const agent = b.dataset.agent || 'claude'; const a = accountOf(dir, agent);
   try {
-    if (b.dataset.act === 'activate') { await api('/api/accounts/activate', { dir }); S.menuMsg = `“${accName(a)}” is now active – applies from the next start of claude.`; }
-    if (b.dataset.act === 'setup') { S.menuMsg = 'Setting up …'; renderAccountMenu(); const r = await api('/api/accounts/setup', { dir }); S.menuMsg = (r.out || '').trim().split('\n').pop(); }
+    if (b.dataset.act === 'activate') { await api('/api/accounts/activate', { dir, agent }); S.menuMsg = `“${accName(a)}” is now active – applies from the next start of ${agent === 'codex' ? 'codex' : 'claude'}.`; }
+    if (b.dataset.act === 'setup') { S.menuMsg = 'Setting up …'; renderAccountMenu(); const r = await api('/api/accounts/setup', { dir, agent }); S.menuMsg = (r.out || '').trim().split('\n').pop(); }
     if (b.dataset.act === 'login') { S.loginFor = S.loginFor === dir ? null : dir; }
     if (b.dataset.act === 'copy') { try { await navigator.clipboard.writeText(b.dataset.cmd); S.menuMsg = 'Command copied.'; } catch { S.menuMsg = 'Copying not allowed – please select the command.'; } }
-    if (b.dataset.act === 'rename') { const n = prompt('New name for the account:', accName(a)); if (n && n.trim()) await api('/api/accounts/rename', { dir, label: n.trim() }); }
+    if (b.dataset.act === 'rename') { const n = prompt('New name for the account:', accName(a)); if (n && n.trim()) await api('/api/accounts/rename', { dir, agent, label: n.trim() }); }
   } catch (e) { S.menuMsg = 'Error: ' + e.message; }
   renderAccountMenu();
 });
+$('acctMenu').addEventListener('change', (ev) => { if (ev.target.id === 'addAgent') S.addAgent = ev.target.value; }); // keep the choice across re-renders
 $('acctMenu').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const label = $('addLabel').value.trim(); if (!label) return;
+  const agent = $('addAgent').value === 'codex' ? 'codex' : 'claude'; S.addAgent = agent;
   try {
-    const r = await api('/api/accounts/add', { label });
-    S.loginFor = r.dir; S.menuMsg = `Account “${label}” created (${r.dir}). Now log in:`;
+    const r = await api('/api/accounts/add', { label, agent });
+    S.loginFor = r.dir; S.menuMsg = `${agent === 'codex' ? 'Codex account' : 'Account'} “${label}” created (${r.dir}). Now log in:`;
   } catch (e) { S.menuMsg = 'Error: ' + e.message; }
   renderAccountMenu();
 });

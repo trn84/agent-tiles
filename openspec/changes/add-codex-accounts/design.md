@@ -72,3 +72,10 @@ If `opencode` is installed, the server polls its provider list once a minute and
 
 - Does `codex login status` print a machine-readable account line, and does it honor `CODEX_HOME`?
 - What does opencode 2.x offer to list provider logins (`opencode auth list` or similar), and what does its output look like?
+
+## Implementation notes
+
+- Decision 1 was implemented with two maps in `server.js` (`accounts` for Claude, `codexAccounts` for Codex) instead of one table with per-agent functions. The registry file is shared. This keeps every existing Claude code path unchanged; `setup.js` reads the Claude part of the registry only (`registry()`), so it never writes Claude settings into a Codex home.
+- `CODEX_HOME` of the server process is read by the adapter but not registered as an account, because the demo server points it into a temp dir and would otherwise add that dir to the real registry.
+- Readings and sessions from a home that is not a registered account keep the previous behavior: limits go to the per-agent reading shown in the header, sessions have no account.
+- `setup.js configure <dir> --codex` configures an additional home; each one is recorded in `installed.json` under `codexHomes`, and uninstall removes the block from every one of them.

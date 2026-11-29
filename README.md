@@ -8,7 +8,7 @@
 
 <p align="center"><a href="https://www.buymeacoffee.com/trn84"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=flat&logo=buy-me-a-coffee&logoColor=black" alt="Buy me a coffee"></a></p>
 
-A local live dashboard for coding agents: [Claude Code](https://code.claude.com), Codex, opencode and pi. It shows every running session, every subagent and every agent of a Claude Code workflow (`ultracode`) as a tile, grouped by project, along with the usage limits of Claude Code and Codex and your Claude Code accounts. Claude Code is set up by default; the other agents are opt-in (see [Other agents](#other-agents-codex-opencode-pi)).
+A local live dashboard for coding agents: [Claude Code](https://code.claude.com), Codex, opencode and pi. It shows every running session, every subagent and every agent of a Claude Code workflow (`ultracode`) as a tile, grouped by project, along with the usage limits and accounts of Claude Code and Codex. Claude Code is set up by default; the other agents are opt-in (see [Other agents](#other-agents-codex-opencode-pi)).
 
 *Tessera* is Latin for a single stone of a mosaic. The project used to be called *agent-tiles*; the repository still has that name.
 
@@ -107,6 +107,17 @@ Run it once in a terminal and log in with that account in the browser. You can a
 - fish and PowerShell are not set up automatically. Set `CLAUDE_CONFIG_DIR` yourself there; tiles and limits still work.
 - Switching only happens when you click. Automatic rotation by remaining quota is deliberately not included. Check Anthropic's terms regarding multiple subscriptions.
 
+### Codex accounts
+
+Codex keeps one login per home dir (`CODEX_HOME`, default `~/.codex`). tessera lists `~/.codex` and every `~/.codex-*` that contains `config.toml`, `auth.json` or `sessions/` as a Codex account, in its own group of the account menu.
+
+- **Add:** choose *Codex* next to **+ Add account**. The dashboard creates `~/.codex-<name>`, adds the telemetry block to its `config.toml` and shows the login command, e.g. `CODEX_HOME="$HOME/.codex-work" codex login`. From the CLI: `node setup.js configure ~/.codex-work --codex`.
+- **Switch:** **Activate** on a Codex account (or `node setup.js use work --codex`) writes `~/.tessera/active-codex`. The `codex` shell function, installed with `node setup.js install --codex`, reads it on every start; an explicitly set `CODEX_HOME` wins. Running sessions keep their account; the Codex desktop app and IDE extensions use `~/.codex`.
+- **Limits per account:** each account shows its own 5-hour and weekly consumption, read from the `rate_limits` in its session files and kept in `~/.tessera/limits.json`. The header shows the active Codex account.
+- **Identity:** the email comes from the account's telemetry (`user.email`) and the plan from its limit data, so a new account shows them after its first session. tessera never reads `auth.json`.
+- A session belongs to the account whose home holds its session file. Sessions are shown with that account's name when there is more than one Codex account.
+- Check OpenAI's terms regarding multiple subscriptions.
+
 ## Usage limits and the status line
 
 Claude Code exposes the 5-hour and weekly limits in one official place: the JSON it passes to the [status line](https://code.claude.com/docs/en/statusline) command (`rate_limits.five_hour` / `seven_day`). So setup installs a small forwarder (`statusline.js`) as the status line:
@@ -167,7 +178,7 @@ tessera reads Codex from two sources: the OpenTelemetry log export of Codex (liv
 - **Without telemetry:** sessions still appear, from the session files in `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (or `$CODEX_HOME/sessions`; set the variable for the dashboard's server too). Only files changed in the last 12 hours are read, new files are found within about 5 seconds.
 - **What is shown:** your prompts, the assistant's messages (in-between messages only from the session files, telemetry has final answers only), shell commands with output and duration, file changes as diffs, MCP tool calls, web searches, failed commands (non-zero exit code), API errors, aborted turns, the model, branch and tokens. The project is the git root of the session's `cwd`. When a session is reported by both sources, entries are matched by their ids and shown once, and tokens are counted from one source only.
 - **Redacted prompts:** with `log_user_prompt = false` (the Codex default), Codex sends `[REDACTED]` instead of the prompt. The tile is still shown without the prompt, and the session header says that prompt logging is off. Prompts still come from the local session files if tessera can read them.
-- **Plan limits:** the header shows your Codex 5-hour and weekly consumption (percent used, reset time, pace marker, plan in the tooltip) to the left of the Claude limits. The values come from the `rate_limits` in the session files, so they update when a Codex session writes a response and are marked stale after 15 minutes. They are not available with OTLP only. Each agent's limits are only shown while that agent has a session that is not ended; the Claude limits follow the same rule.
+- **Plan limits:** the header shows the Codex 5-hour and weekly consumption of the active Codex account (percent used, reset time, pace marker, account and plan in the tooltip) to the left of the Claude limits; see [Codex accounts](#codex-accounts). The values come from the `rate_limits` in the session files, so they update when a Codex session writes a response and are marked stale after 15 minutes. They are not available with OTLP only. Each agent's limits are only shown while that agent has a session that is not ended; the Claude limits follow the same rule.
 - **Limitations:** Codex reports no cost, so cost shows as "–". There is no live working or waiting state, only when data last arrived. Codex's trace export only contains internal spans, so setup doesn't enable it and tessera ignores it. Subagents spawned by Codex are not grouped under their parent session. Reasoning is not shown (it is stored encrypted). The binary OTLP protocol (`protocol = "binary"`) is not supported. Telemetry contains your account email; tessera doesn't use it for Codex.
 
 ### opencode
@@ -196,7 +207,7 @@ pi has no telemetry export, so tessera reads the session files pi writes anyway.
 ## Privacy and security
 
 - With these settings, the prompts, file contents, commands and output of **all** sessions go to the dashboard, possibly including secrets. The server listens on `127.0.0.1` only and keeps data in memory. Sessions are forgotten after 12 quiet hours. If the dashboard isn't running, Claude Code simply drops the data.
-- **Codex** (`--codex`): your prompts (`log_user_prompt = true`), Codex's responses (`log_agent_responses = true`) and the start of every tool result (shell output, file contents; Codex truncates it to 2 KB by default) go to the dashboard. The export also contains your account email. If the dashboard isn't running, Codex drops the data.
+- **Codex** (`--codex`): your prompts (`log_user_prompt = true`), Codex's responses (`log_agent_responses = true`) and the start of every tool result (shell output, file contents; Codex truncates it to 2 KB by default) go to the dashboard. The export also contains your account email, which tessera keeps in `~/.tessera/accounts.json` to name the account. tessera never reads Codex's `auth.json` (tokens). If the dashboard isn't running, Codex drops the data.
 - **opencode** (`--opencode`): tool names, durations, error messages, shell commands, models, tokens and cost go to the dashboard. opencode currently exports no prompt, response or tool output text. Every opencode session served by the background service is included.
 - **pi** (`--pi` or not): tessera reads pi's local session files, which contain your prompts, responses and full tool output, as soon as the dashboard runs. Nothing is sent anywhere; the data stays in the dashboard's memory like everything else.
 - Never point these variables or settings at a remote backend.

@@ -258,9 +258,10 @@ Server environment variables: `PORT`, `HOST`, `CLAUDE_BIN` (path to `claude`), `
 - Telemetry format, session files and project detection with Claude Code 2.1.332
 - Demo with two projects in parallel, including truncated inline request bodies
 - Moving an install from `~/.claude-agent-tiles` to `~/.tessera` on a temporary `HOME` on Linux (`npm test`): data kept, link, status line, shell block, Codex block, second run, both dirs present, uninstall
+- Moving a real install on Linux: three Claude accounts and a running systemd service
 - `setup.js` on Linux with four account dirs: install, status, use, uninstall, conflict detection, status line with and without an existing one, the shell function in bash, and adding and switching accounts from the dashboard
 
-**Not tested yet:** a real ultracode run, the shell function in zsh, launchd (macOS) and Windows (including the junction at the old path after the move), and the move of a real install with a running systemd service. If something is missing, `curl localhost:4318/api/state` helps to see what arrives.
+**Not tested yet:** a real ultracode run, the shell function in zsh, launchd (macOS) and Windows (including the junction at the old path after the move). If something is missing, `curl localhost:4318/api/state` helps to see what arrives.
 
 ## License
 

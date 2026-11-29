@@ -21,4 +21,4 @@
 
 - [x] 3.1 Uninstall removes old and new names (link, autostart, RC block, Codex block, status lines, and the data-dir files it removes today); verify on a migrated fixture.
 - [x] 3.2 Update README (paths, service names, upgrade note, link) and code comments; check that `claude-agent-tiles` is mentioned only where the old name is meant.
-- [ ] 3.3 Run `npm test` (Claude baseline and all tests) and a manual upgrade on Linux; note macOS and Windows as untested in the README if they could not be tried.
+- [x] 3.3 Run `npm test` (Claude baseline and all tests) and a manual upgrade on Linux; note macOS and Windows as untested in the README if they could not be tried. *Linux: upgraded a real install (three Claude accounts, running systemd service) on 2026-11-29; accounts, limits, status lines and shell blocks kept, the old status line path still works through the link. macOS and Windows are listed as untested in the README.*

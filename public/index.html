@@ -315,6 +315,27 @@
   .dlg-b .feed { overflow: visible; padding: 0; font-size: 12px; }
   .dlg-b .ent pre { max-height: none; -webkit-mask-image: none; mask-image: none; }
   .dlg-b .ent .s { white-space: pre-wrap; }
+
+  /* Phone: tabs of the active projects and the 5 h limit on top; per session the main agent, its subagents stacked below */
+  .mob header > .bar { padding: 8px 12px; gap: 10px; }
+  .mob .bar .kpis { margin-left: 0; font-size: 12px; }
+  .mob .kpis > span:not(.w), .mob .kpis .dk, .mob #lim7, .mob #limC7, .mob #limCx, .mob #acct, .mob #acctMenu, .mob .tabrow .controls, .mob .tab .br, .mob .rz { display: none !important; }
+  .mob .top-right { gap: 10px; }
+  .mob .lim .bar { width: 64px; }
+  .mob .lim .lb { white-space: nowrap; }
+  .mob .tabs { padding: 0 4px; scrollbar-width: none; }
+  .mob .tab { padding: 9px 11px 10px; }
+  .mob main { padding: 10px 8px 32px; }
+  .mob .sess { margin-bottom: 12px; }
+  .mob .sh { padding: 8px 10px; gap: 8px; }
+  .mob .sh .pn { display: inline; }
+  .mob .sh .sid { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mob .sh .info { flex-basis: 100%; order: 1; min-width: 0; }
+  .mob .sh .clrdone, .mob .sh .undis { order: 2; padding-left: 0; }
+  .mob .sb { padding: 2px 8px 10px; }
+  .mob .th { touch-action: auto; cursor: pointer; }
+  .mob dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
+  .mob .dlg-h, .mob .dlg-b { padding-left: 12px; padding-right: 12px; }
 </style>
 </head>
 <body>
@@ -590,20 +611,23 @@ function agentVisible(a) {
 
 function render(full, changed) {
   const projs = projects();
+  // Phone: only projects with a running session get a tab, ended sessions stay hidden
+  const tabProjs = S.mobile ? projs.filter((p) => p.sessions.some((s) => sessStatus(s).cls !== 'ended')) : projs;
+  const showEnded = S.showEnded && !S.mobile;
   // The chosen tab stays remembered even while its project has no session yet (e.g. right after a restart): show All meanwhile
-  S.view = S.proj === '*' || projs.some((p) => p.key === S.proj) ? S.proj : '*';
-  renderAgentFilter(); renderTabs(projs); renderKpis(projs); renderLimits(); renderAccount(); checkWaiting();
+  S.view = S.proj === '*' || tabProjs.some((p) => p.key === S.proj) ? S.proj : '*';
+  renderAgentFilter(); renderTabs(tabProjs); renderKpis(projs); renderLimits(); renderAccount(); checkWaiting();
   const main = $('main');
   if (!S.sessions.size) { main.innerHTML = emptyHtml(); tileCache.clear(); return; }
   if (main.querySelector(':scope > .empty')) main.innerHTML = '';
-  main.classList.toggle('cols', S.view === '*');
+  main.classList.toggle('cols', S.view === '*' && !S.mobile);
 
   // Columns ("All") keep a stable order (oldest first), so they don't jump around with every bit of activity
   const cols = S.view === '*'; const born = (p) => Math.min(...p.sessions.map((s) => s.firstSeen));
   const shownProjs = cols ? projs.slice().sort((a, b) => (a.key === 'unknown') - (b.key === 'unknown') || born(a) - born(b)) : projs.filter((p) => p.key === S.view);
   const keepP = new Set(); let prevP = null; const keepTiles = new Set();
   for (const p of shownProjs) {
-    const sess = p.sessions.filter((s) => S.showEnded || sessStatus(s).cls !== 'ended' || S.view !== '*' && p.sessions.every((x) => sessStatus(x).cls === 'ended'))
+    const sess = p.sessions.filter((s) => showEnded || sessStatus(s).cls !== 'ended' || S.view !== '*' && !S.mobile && p.sessions.every((x) => sessStatus(x).cls === 'ended'))
       .sort((a, b) => (sessStatus(a).cls === 'ended') - (sessStatus(b).cls === 'ended') || (cols ? a.firstSeen - b.firstSeen : b.lastSeen - a.lastSeen));
     if (!sess.length) continue;
     keepP.add(p.key);
@@ -629,7 +653,7 @@ function render(full, changed) {
   }
   removeStale(main, '.proj', keepP);
   for (const [k, c] of tileCache) if (!keepTiles.has(k)) { c.el.remove(); tileCache.delete(k); }
-  if (!keepP.size) main.insertAdjacentHTML('beforeend', '<div class="empty">No running sessions in this view. Turn on “Ended” to see older ones' + (S.hiddenKinds.size ? ', or show more agents in the agent filter' : '') + '.</div>');
+  if (!keepP.size) main.insertAdjacentHTML('beforeend', '<div class="empty">' + (S.mobile ? 'No running sessions right now' : 'No running sessions in this view. Turn on “Ended” to see older ones') + (S.hiddenKinds.size && !S.mobile ? ', or show more agents in the agent filter' : '') + '.</div>');
 }
 
 function isClosed(s) { const st = sessStatus(s).cls; return S.closed.has(s.id) || (st === 'ended' && !S.open.has(s.id)); }
@@ -688,7 +712,7 @@ function renderSession(el, s, full, changed, keepTiles) {
     grid.innerHTML = '<svg class="pipes" aria-hidden="true"></svg>';
     gs.appendChild(grid); gridRO.observe(grid);
   }
-  grid._col = S.view === '*';
+  grid._col = S.view === '*' || S.mobile; // one tile per row: main agent on top, subagents below
   let pt = grid.querySelector(':scope > svg.pipes');
   for (const a of visible) {
     keepTiles.add(a.key);
@@ -896,7 +920,7 @@ function buildTile(c, a) {
   c.el.innerHTML = '<div class="th" title="Click: full feed · Drag: move"><div class="t1"><button class="cl" title="Collapse">▾</button><span class="dot"></span><span class="abw"></span><div class="title"></div><div class="nums"></div><button class="x" title="Remove this tile (the session header can bring it back)">✕</button></div><div class="meta"></div><div class="tact"><span class="ai"></span><span class="al"></span><span class="ad"></span><span class="at"></span><div class="ap"><i></i></div></div></div><div class="prompt"></div><div class="res"></div><div class="feed-wrap"><div class="feed"></div><button class="jump" title="Scroll to the newest entry">↓ latest</button></div><div class="rz" title="Drag to resize"></div>';
   const th = c.el.querySelector('.th');
   th.addEventListener('click', (ev) => { if (c.dragged) { c.dragged = false; return; } if (!ev.target.closest('.cl, .x')) openDetail(a.key); });
-  th.addEventListener('pointerdown', (ev) => { c.dragged = false; if (ev.button !== 0 || ev.target.closest('.cl, .x')) return; ev.preventDefault(); tileGesture(ev, c, 'move'); });
+  th.addEventListener('pointerdown', (ev) => { c.dragged = false; if (S.mobile || ev.button !== 0 || ev.target.closest('.cl, .x')) return; ev.preventDefault(); tileGesture(ev, c, 'move'); });
   c.el.querySelector('.cl').addEventListener('click', (ev) => { ev.stopPropagation(); toggleCollapse(a.key); });
   c.el.querySelector('.x').addEventListener('click', (ev) => { ev.stopPropagation(); dismiss([a.key], true); });
   c.el.querySelector('.rz').addEventListener('pointerdown', (ev) => { if (ev.button !== 0) return; ev.preventDefault(); ev.stopPropagation(); tileGesture(ev, c, 'size'); });
@@ -1258,8 +1282,9 @@ function renderKpis(projs) {
   for (const a of S.agents.values()) { if (!sids.has(a.sessionId)) continue; if (!a.isMain) n++; if (isActive(a)) act++; shown.push(a); }
   const cost = sumCost(shown);
   for (const id of sids) if (sessStatus(S.sessions.get(id)).cls === 'wait') wait++;
-  $('kpis').innerHTML = (wait ? `<span style="color:var(--warn)"><b style="color:var(--warn)">${wait}</b> waiting for you</span>` : '') +
+  const html = (wait ? `<span class="w" style="color:var(--warn)"><b style="color:var(--warn)">${wait}</b> waiting<span class="dk"> for you</span></span>` : '') +
     `<span><b>${n}</b> subagents</span><span><b>${act}</b> active</span><span><b>${fmtCost(cost)}</b></span>`;
+  if ($('kpis').innerHTML !== html) $('kpis').innerHTML = html;
 }
 
 function emptyHtml() {
@@ -1355,6 +1380,18 @@ $('setReset').addEventListener('click', () => {
 document.addEventListener('click', (ev) => { if ($('setMenu').style.display !== 'none' && !$('setMenu').contains(ev.target)) toggleSettings(false); });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') toggleSettings(false); });
 applyTheme(); applyActBar(); document.documentElement.style.setProperty('--pre-lines', cfg.outLines || 6);
+// ------------------------------------------------------------ Phone layout (narrow screen, or a phone in landscape; ?mobile=1 / ?mobile=0 forces it)
+const mobForce = new URLSearchParams(location.search).get('mobile');
+const mobMq = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)');
+function applyMobile() {
+  const m = mobForce === '1' || (mobForce !== '0' && mobMq.matches);
+  if (S.mobile === m) return;
+  S.mobile = m; document.documentElement.classList.toggle('mob', m);
+  if (m) { toggleMenu(false); toggleSettings(false); }
+  if (S.sessions.size) render(true);
+}
+mobMq.addEventListener('change', applyMobile);
+applyMobile();
 
 setInterval(() => render(false, null), 1000);
 

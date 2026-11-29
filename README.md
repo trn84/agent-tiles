@@ -260,10 +260,12 @@ Server environment variables: `PORT`, `HOST`, `CLAUDE_BIN` (path to `claude`), `
 - Demo with two projects in parallel, including truncated inline request bodies
 - Moving an install from `~/.claude-agent-tiles` to `~/.tessera` on a temporary `HOME` on Linux (`npm test`): data kept, link, status line, shell block, Codex block, second run, both dirs present, uninstall
 - Moving a real install on Linux: three Claude accounts and a running systemd service
+- opencode 2.4.2 on Linux, live through its background service and with `--standalone`: tool calls, usage, notes, project and branch of the session, the telemetry-off hint
+- Codex: adapter, session files and limits against data captured from codex-cli 0.172; several Codex accounts only with those (anonymized) fixtures copied into two homes, not with real logins
 - `setup.js` on Linux with four account dirs: install, status, use, uninstall, conflict detection, status line with and without an existing one, the shell function in bash, and adding and switching accounts from the dashboard
 
-**Not tested yet:** a real ultracode run, the shell function in zsh, launchd (macOS) and Windows (including the junction at the old path after the move). If something is missing, `curl localhost:4318/api/state` helps to see what arrives.
+**Not tested yet:** a real ultracode run, the shell functions in zsh, launchd (macOS) and Windows (including the junction at the old path after the move), and several Codex accounts with real logins. If something is missing, `curl localhost:4318/api/state` helps to see what arrives.
 
 ## License
 
-Not chosen yet. Add a `LICENSE` file before publishing.
+[MIT](LICENSE)

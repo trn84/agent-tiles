@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines accounts for agents other than Claude Code: which Codex accounts tessera knows, how sessions and identities are attributed to them, how they are added and switched, and how opencode's provider logins are shown.
+Defines accounts for agents other than Claude Code: which Codex accounts tessera knows, how sessions and identities are attributed to them, and how they are added and switched. Accounts exist for Claude Code and Codex only; opencode and pi have none.
 
 ## ADDED Requirements
 
@@ -67,14 +67,3 @@ The account menu SHALL group accounts by agent with the agent's badge, show Clau
 #### Scenario: Claude and Codex accounts
 - **WHEN** two Claude accounts and two Codex accounts are registered
 - **THEN** the menu shows a Claude Code group and a Codex group, each with its own active account
-
-### Requirement: opencode provider logins
-When opencode is installed, the account menu SHALL show the providers opencode is logged in to, read-only, and SHALL NOT show tokens, offer switching or attribute limits to them.
-
-#### Scenario: opencode logged in to two providers
-- **WHEN** opencode is logged in to Anthropic and OpenAI
-- **THEN** the menu shows an opencode row listing both providers and the hint `opencode auth login`
-
-#### Scenario: opencode not installed
-- **WHEN** opencode is not installed
-- **THEN** the menu shows no opencode row

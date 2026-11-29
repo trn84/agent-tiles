@@ -18,7 +18,7 @@ State after `add-multi-agent-support` and `add-codex-consumption-overview` (both
 
 **Non-Goals:**
 - Reading tokens or any secret from `auth.json`.
-- Switching or limits for opencode or pi.
+- Accounts of any kind for opencode or pi: accounts are kept to Claude Code and Codex (ChatGPT).
 - Attributing the Codex desktop app or IDE extensions to any account other than `~/.codex`.
 
 ## Decisions
@@ -50,10 +50,7 @@ The existing managed RC block gets a second function, `codex()`, which reads `~/
 ### 7. Adding a Codex account
 *Add account* takes an agent. For Codex it creates `~/.codex-<slug>`, registers it, runs `setup.js configure --codex <dir>` (the managed `[otel]` block from `add-multi-agent-support`, now for a given home) and shows `CODEX_HOME="<dir>" codex login`.
 
-### 8. opencode providers, read-only
-If `opencode` is installed, the server polls its provider list once a minute and keeps only provider names and auth types. The exact command and output format are checked first (see Open Questions). The menu shows one opencode row with the providers and the hint `opencode auth login`, without buttons.
-
-### 9. Account menu
+### 8. Account menu
 `renderAccountMenu()` renders one group per agent, with the badge from `AGENT_KINDS`. Claude comes first and looks as it does today. A Codex row shows label, email and plan, `limInline` bars, *Activate*, *Rename*, *Set up* when not configured, and the login command. The avatar at the top right still shows the active Claude account; its tooltip also names the active Codex account.
 
 ## Risks / Trade-offs
@@ -71,7 +68,6 @@ If `opencode` is installed, the server polls its provider list once a minute and
 ## Open Questions
 
 - Does `codex login status` print a machine-readable account line, and does it honor `CODEX_HOME`?
-- What does opencode 2.x offer to list provider logins (`opencode auth list` or similar), and what does its output look like?
 
 ## Implementation notes
 

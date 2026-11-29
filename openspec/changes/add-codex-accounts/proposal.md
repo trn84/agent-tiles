@@ -2,7 +2,7 @@
 
 ## Why
 
-The account menu only knows Claude Code. Codex has the same need: people run several ChatGPT plans side by side, Codex keeps one login per `CODEX_HOME`, and its 5-hour and weekly limits differ per account. Today tessera reads a single Codex home (`CODEX_HOME` or `~/.codex`), keeps one global Codex limit reading that the newest session of any account overwrites, and offers no way to see or switch Codex accounts. opencode has no plan of its own but runs on provider logins (Anthropic, OpenAI, Copilot, …), and the dashboard does not show which ones.
+The account menu only knows Claude Code. Codex has the same need: people run several ChatGPT plans side by side, Codex keeps one login per `CODEX_HOME`, and its 5-hour and weekly limits differ per account. Today tessera reads a single Codex home (`CODEX_HOME` or `~/.codex`), keeps one global Codex limit reading that the newest session of any account overwrites, and offers no way to see or switch Codex accounts.
 
 ## What Changes
 
@@ -11,12 +11,11 @@ The account menu only knows Claude Code. Codex has the same need: people run sev
 - **Codex limits per account:** each limit reading is stored on the account it came from and is saved across restarts. The header shows the limits of the active Codex account.
 - **Account menu grouped by agent:** Claude Code as today, then Codex with identity, limits, login command, *Set up*, *Rename* and *Activate*. *Add account* asks for the agent.
 - **Codex account switching:** a `codex()` shell function, installed next to `claude()`, starts Codex with the `CODEX_HOME` of the active Codex account.
-- **opencode providers:** a read-only row listing the providers opencode is logged in to.
 
 ## Capabilities
 
 ### New Capabilities
-- `agent-accounts`: accounts of agents other than Claude Code: discovery, identity, attribution of sessions, adding, switching, and the read-only opencode provider list.
+- `agent-accounts`: accounts of agents other than Claude Code: discovery, identity, attribution of sessions, adding and switching.
 
 ### Modified Capabilities
 - `codex-usage-limits`: limits are kept per Codex account and persisted; the header shows the active Codex account.
@@ -28,4 +27,4 @@ The account menu only knows Claude Code. Codex has the same need: people run sev
 - **Files:** `accounts.json` and `limits.json` get new keys (migrated on read); a new `~/.tessera/active-codex`.
 - **Secrets:** Codex and opencode keep tokens in `auth.json`. tessera does not read these files for identity (see design).
 - **Dependencies:** none.
-- **Out of scope:** automatic switching by remaining quota, account switching for opencode or pi, limits for opencode providers, and the Codex desktop app and IDE extensions (they keep using `~/.codex`).
+- **Out of scope:** automatic switching by remaining quota, accounts of any kind for opencode or pi (accounts are kept to Claude Code and Codex/ChatGPT), and the Codex desktop app and IDE extensions (they keep using `~/.codex`).

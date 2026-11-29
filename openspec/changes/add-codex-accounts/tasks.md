@@ -3,7 +3,6 @@
 ## 0. Verify sources
 
 - [ ] 0.1 Check `codex login status` with two `CODEX_HOME` dirs: is there a machine-readable account line, and is `CODEX_HOME` honored? Record the result in design.md Open Questions. *Not needed for now: identity comes from telemetry and limit data. Not verified (no Codex install here).*
-- [ ] 0.2 Check how opencode 2.x lists provider logins (`opencode auth list` or similar) and record the output format; store an anonymized fixture in `test/fixtures/opencode/`. *Open: needs a real opencode install.*
 - [ ] 0.3 Confirm that `user.email` and `user.account_id` in Codex OTLP records differ between two logged-in accounts (fixture in `test/fixtures/codex/`). *Open: the fixtures are anonymized (no user.email). Tests use synthetic emails.*
 
 ## 1. Registry with an agent field (Claude unchanged)
@@ -37,13 +36,8 @@
 - [x] 4.3 `setup.js configure --codex <dir>` for additional homes and `status` listing Codex accounts; verify output.
 - [x] 4.4 Uninstall removes `codex()` and `active-codex`; verify the RC file is restored otherwise byte for byte.
 
-## 5. opencode providers
-
-- [ ] 5.1 Poll the provider list once a minute when `opencode` is installed, keeping provider names and auth types only; verify with the fixture from 0.2. *Open: needs a real opencode install (see 0.2).*
-- [ ] 5.2 Show a read-only opencode row in the account menu with the providers and the hint `opencode auth login`; verify it is absent without opencode. *Open, see 5.1.*
-
 ## 6. Docs
 
-- [x] 6.1 Extend "Multiple accounts" in README.md with Codex (homes, login, switching, desktop app and IDE note, downgrade note) and the opencode provider row; verify the commands run as written.
+- [x] 6.1 Extend "Multiple accounts" in README.md with Codex (homes, login, switching, desktop app and IDE note, downgrade note); verify the commands run as written.
 - [x] 6.2 Add to the privacy section that `auth.json` of Codex and opencode is never read.
 - [x] 6.3 Re-run the Claude baseline and the full test suite and verify no regressions.

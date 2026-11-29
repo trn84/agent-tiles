@@ -9,7 +9,9 @@
     "setup": "node setup.js install",
     "status": "node setup.js status",
     "uninstall": "node setup.js uninstall",
-    "demo": "node test/simulate.js"
+    "demo": "node test/simulate.js",
+    "test": "node test/regression.js && node --test test/*.test.js",
+    "demo:server": "node test/demo-server.js"
   },
   "engines": {
     "node": ">=18"

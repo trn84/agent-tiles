@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// Replays made-up Claude Code sessions into the dashboard (telemetry format as in Claude Code 2.1.332):
-//   project "shop-backend": a session with an ultracode workflow (13 agents)
-//   project "docs-site":    a session whose main agent starts three Explore subagents
-//   project "ml-pipeline":  a training run in the background, a subagent that sleeps until the checkpoint exists
-// Tools first show up as running (API response body), their result follows later; subagents hand back a result.
+// Replays made-up coding-agent sessions into the dashboard:
+//   project "shop-backend": Claude Code with an ultracode workflow (13 agents)
+//   project "docs-site":    all four agents – Claude Code whose main agent starts three Explore subagents, Codex, pi, opencode
+//   project "ml-pipeline":  a Claude Code training run in the background, a subagent that sleeps until the checkpoint exists
+// Claude Code and opencode arrive as OTLP (formats as in Claude Code 2.1.332 / opencode 2.4.2); Codex and pi are
+// written as session files into the demo dir – start the server with `npm run demo:server` so it reads them.
+// Claude Code tools first show up as running (API response body), their result follows later; subagents hand back a result.
 // The demo repos are created in the temp dir. Usage: node test/simulate.js [--fast]
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
@@ -17,7 +19,8 @@ function makeRepo(name, branch) {
   fs.writeFileSync(path.join(d, '.git', 'HEAD'), `ref: refs/heads/${branch}\n`);
   return d;
 }
-const kv = (o) => Object.entries(o).filter(([, v]) => v != null).map(([key, v]) => ({ key, value: typeof v === 'number' ? (Number.isInteger(v) ? { intValue: String(v) } : { doubleValue: v }) : typeof v === 'boolean' ? { boolValue: v } : { stringValue: String(v) } }));
+const val = (v) => (Array.isArray(v) ? { arrayValue: { values: v.map(val) } } : typeof v === 'number' ? (Number.isInteger(v) ? { intValue: String(v) } : { doubleValue: v }) : typeof v === 'boolean' ? { boolValue: v } : { stringValue: String(v) });
+const kv = (o) => Object.entries(o).filter(([, v]) => v != null).map(([key, v]) => ({ key, value: val(v) }));
 const sleep = (ms) => new Promise((r) => setTimeout(r, FAST ? ms / 8 : ms));
 const rnd = (a, b) => a + Math.random() * (b - a);
 const hex = (n) => crypto.randomBytes(n).toString('hex');
@@ -207,22 +210,148 @@ async function mlSession(S) {
   await S.say({}, 'Baseline on the holdout set: accuracy 0.913, F1 0.897. Training keeps running in the background for the remaining epochs.');
 }
 
+// ---------------------------------------------------------------- Other agents
+const CODEX_HOME = path.join(DEMO, 'codex-home'), PI_DIR = path.join(DEMO, 'pi-agent'); // same paths as test/demo-server.js
+const nano = (ms) => String(BigInt(ms) * 1000000n);
+const append = (file, obj) => fs.appendFileSync(file, JSON.stringify(obj) + '\n');
+
+// Codex: rollout file as written by codex-cli 0.172 ($CODEX_HOME/sessions/YYYY/MM/DD/rollout-…-<id>.jsonl)
+function CodexSession(dir, branch) {
+  const id = crypto.randomUUID(); const d = new Date(); let ord = 0;
+  const day = path.join(CODEX_HOME, 'sessions', String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0'));
+  fs.mkdirSync(day, { recursive: true });
+  const file = path.join(day, `rollout-${d.toISOString().slice(0, 19).replace(/:/g, '-')}-${id}.jsonl`);
+  const w = (type, payload) => append(file, { timestamp: new Date().toISOString(), ordinal: ord++, type, payload });
+  const item = (it, started = Date.now()) => w('event_msg', { type: 'item_completed', thread_id: id, turn_id: 'turn-1', item: it, started_at_ms: started, completed_at_ms: Date.now() });
+  return {
+    start() {
+      w('session_meta', { session_id: id, id, timestamp: new Date().toISOString(), cwd: dir, originator: 'codex-tui', cli_version: '0.172.0', source: 'cli', model_provider: 'openai', git: { branch } });
+      w('turn_context', { turn_id: 'turn-1', cwd: dir, approval_policy: 'on-request', model: 'gpt-5.5-codex', effort: 'medium' });
+    },
+    user: (text) => item({ type: 'UserMessage', id: 'u-' + hex(4), content: [{ type: 'text', text, text_elements: [] }] }),
+    say: (text, final) => item({ type: 'AgentMessage', id: 'msg_' + hex(12), content: [{ type: 'Text', text }], phase: final ? 'final_answer' : 'commentary' }),
+    async cmd(command, output, code = 0) {
+      const s = Date.now(); await sleep(rnd(300, 1200));
+      item({ type: 'CommandExecution', id: 'exec-' + crypto.randomUUID(), process_id: '1', command: ['/bin/zsh', '-lc', command], cwd: 'file://' + dir,
+        source: 'unified_exec_startup', status: 'completed', aggregated_output: output, exit_code: code, duration: { secs: 0, nanos: (Date.now() - s) * 1000000 } }, s);
+    },
+    patch: (f, diff) => item({ type: 'FileChange', id: 'call_' + hex(12), changes: { [path.join(dir, f)]: { type: 'update', unified_diff: diff, move_path: null } }, status: 'completed', stdout: 'Success.' }),
+    tokens: (input, cached, output) => w('token_usage_record', { thread_id: id, turn_id: 'turn-1', session_id: id, response_id: 'resp_' + hex(4),
+      usage: { input_tokens: input, cached_input_tokens: cached, cache_write_input_tokens: 0, output_tokens: output, reasoning_output_tokens: 0, total_tokens: input + output } }),
+    // plan limits as in codex token_count events (5 h and weekly window)
+    limits: (p5, pw) => w('event_msg', { type: 'token_count', info: null, rate_limits: { limit_id: 'codex', limit_name: null,
+      primary: { used_percent: p5, window_minutes: 300, resets_at: Math.floor(Date.now() / 1000) + 2 * 3600 },
+      secondary: { used_percent: pw, window_minutes: 10080, resets_at: Math.floor(Date.now() / 1000) + 3 * 86400 },
+      credits: { has_credits: false, unlimited: false, balance: '0' }, plan_type: 'plus', rate_limit_reached_type: null } }),
+  };
+}
+async function codexFlow(C) {
+  C.start();
+  C.user('Add a unit test for the slugify helper with umlauts and make it pass.');
+  C.tokens(5200, 4100, 60); await sleep(800);
+  C.say('I\'ll look at the helper and run its tests first.');
+  await C.cmd('rg -n "export function slugify" src', 'src/util/slug.ts:3:export function slugify(s: string) {');
+  await C.cmd('npm test -- slug', ' FAIL  test/slug.test.ts\n  ✕ keeps umlauts (4 ms)\n    Expected: "uber-uns"\n    Received: "ber-uns"', 1);
+  C.tokens(6900, 5200, 240); await sleep(900);
+  C.patch('src/util/slug.ts', '@@ -3,3 +3,3 @@\n-  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-");\n+  return s.normalize("NFKD").replace(/\\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");');
+  await C.cmd('npm test -- slug', ' PASS  test/slug.test.ts\n  ✓ keeps umlauts (3 ms)\n  ✓ trims dashes (1 ms)');
+  C.tokens(7400, 6800, 120);
+  C.limits(37, 18);
+  C.say('slugify now strips diacritics before lowercasing; the new test passes.', true);
+}
+
+// pi: session file as written by pi 0.82 (<agentDir>/sessions/--<cwd>--/<ts>_<uuid>.jsonl), entries form a tree
+function PiSession(dir) {
+  const id = crypto.randomUUID(); let last = null;
+  const sdir = path.join(PI_DIR, 'sessions', '--' + dir.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--');
+  fs.mkdirSync(sdir, { recursive: true });
+  const file = path.join(sdir, `${new Date().toISOString().replace(/[:.]/g, '-')}_${id}.jsonl`);
+  append(file, { type: 'session', version: 3, id, timestamp: new Date().toISOString(), cwd: dir });
+  const w = (o) => { const e = { id: hex(4), parentId: last, timestamp: new Date().toISOString(), ...o }; last = e.id; append(file, e); };
+  const usage = (input, output, cost) => ({ input, output, cacheRead: Math.round(input * 0.7), cacheWrite: 0, totalTokens: input + output, cost: { total: cost } });
+  return {
+    model: () => w({ type: 'model_change', provider: 'anthropic', modelId: 'claude-sonnet-4-5' }),
+    name: (n) => w({ type: 'session_info', name: n }),
+    user: (text) => w({ type: 'message', message: { role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() } }),
+    assistant(text, calls = [], u = usage(1500, 120, 0.006)) {
+      const content = [...(text ? [{ type: 'text', text }] : []), ...calls.map((c) => ({ type: 'toolCall', id: c.id, name: c.name, arguments: c.args }))];
+      w({ type: 'message', message: { role: 'assistant', content, api: 'anthropic-messages', provider: 'anthropic', model: 'claude-sonnet-4-5', usage: u, stopReason: calls.length ? 'toolUse' : 'stop', timestamp: Date.now() } });
+    },
+    result: (c, text, isError = false, details) => w({ type: 'message', message: { role: 'toolResult', toolCallId: c.id, toolName: c.name, content: [{ type: 'text', text }], ...(details ? { details } : {}), isError, timestamp: Date.now() } }),
+    usage,
+  };
+}
+async function piFlow(P) {
+  P.model(); P.name('changelog-0.9');
+  P.user('Write the CHANGELOG entry for 0.9 from the commits since v0.8.');
+  await sleep(900);
+  const log = { id: 'call_' + hex(6), name: 'bash', args: { command: 'git log --oneline v0.8..HEAD' } };
+  const rd = { id: 'call_' + hex(6), name: 'read', args: { path: 'CHANGELOG.md' } };
+  P.assistant('Let me collect the commits and read the current changelog.', [log, rd]);
+  await sleep(700); P.result(log, 'f3a91c2 Add order export\n7be0d14 Fix rounding in invoices\n2c4410a Bump express to 5.1');
+  await sleep(300); P.result(rd, '# Changelog\n\n## 0.8.0\n- Webhooks for orders');
+  await sleep(1200);
+  const ed = { id: 'call_' + hex(6), name: 'edit', args: { path: 'CHANGELOG.md', edits: [{ oldText: '# Changelog\n', newText: '# Changelog\n\n## 0.9.0\n…' }] } };
+  P.assistant(null, [ed], P.usage(2100, 300, 0.009));
+  await sleep(600); P.result(ed, 'Successfully replaced 1 block in CHANGELOG.md.', false, { diff: '+3 ## 0.9.0\n+4 - Order export (CSV)\n+5 - Fix rounding in invoices\n+6 - express 5.1' });
+  await sleep(900);
+  P.assistant('Added the 0.9.0 entry with three items.', [], P.usage(2400, 60, 0.004));
+}
+
+// opencode: OTLP traces from the Effect tracer (scope "effect"); no prompt/response/tool content is exported
+function OpencodeSession(dir) {
+  const sid = 'ses_' + hex(12), inst = hex(4), trace = hex(16);
+  const resource = { attributes: kv({ 'service.name': 'opencode', 'service.version': '2.4.2', 'service.instance.id': inst, 'opencode.run': inst, 'opencode.client': 'cli' }) };
+  const send = (spans) => post('/v1/traces', { resourceSpans: [{ resource, scopeSpans: [{ scope: { name: 'effect' }, spans }] }] });
+  const span = (name, attrs, start, end, extra = {}) => ({ traceId: trace, spanId: hex(8), name, kind: 1, startTimeUnixNano: nano(start), endTimeUnixNano: nano(end), attributes: kv(attrs), status: { code: 1 }, ...extra });
+  return {
+    hello: () => send([span('LocationWatcher.target', { directory: dir }, Date.now(), Date.now())]),
+    async tool(name, { cmd, error } = {}) {
+      const s = Date.now(); await sleep(rnd(300, 1400)); const e = Date.now();
+      const t = span('Tool.execute', { 'session.id': sid, 'gen_ai.tool.name': name, 'gen_ai.tool.call.id': 'call-' + hex(6), 'gen_ai.agent.name': 'build' }, s, e,
+        error ? { status: { code: 2, message: error }, events: [{ name: 'exception', timeUnixNano: nano(e), attributes: kv({ 'exception.message': error }) }] } : {});
+      const spans = [t];
+      if (cmd) spans.unshift(span('Shell.execute', { 'opencode.shell.command': cmd, 'session.id': sid, 'opencode.shell.status': 'exited', 'process.exit.code': 0 }, s, e, { parentSpanId: t.spanId }));
+      return send(spans);
+    },
+    step: (finish, input, output, cache, cost) => send([span('SessionStep.attempt', { 'session.id': sid, 'gen_ai.request.model': 'claude-sonnet-4-5', 'gen_ai.agent.name': 'build',
+      'gen_ai.response.finish_reasons': [finish], 'gen_ai.usage.input_tokens': input, 'gen_ai.usage.output_tokens': output, 'gen_ai.usage.cache_read.input_tokens': cache, 'opencode.usage.cost_usd': cost }, Date.now() - 1500, Date.now())]),
+  };
+}
+async function opencodeFlow(O) {
+  await O.hello();
+  await O.step('tool-calls', 4200, 90, 3000, 0.0041);
+  await O.tool('glob');
+  await O.tool('read');
+  await O.tool('bash', { cmd: 'npx expo doctor' });
+  await O.step('tool-calls', 6100, 150, 4800, 0.0057);
+  await O.tool('edit', { error: 'oldString not found in app.json' });
+  await O.tool('read');
+  await O.tool('edit');
+  await O.step('stop', 7000, 210, 6500, 0.0049);
+}
+
 (async () => {
   const shop = makeRepo('shop-backend', 'main');
   const docs = makeRepo('docs-site', 'fix/accent-search');
   const ml = makeRepo('ml-pipeline', 'exp/baseline');
+  for (const d of [CODEX_HOME, PI_DIR]) fs.rmSync(d, { recursive: true, force: true }); // fresh session files per run
   // Accounts: default (Max) + Pro accounts in ~/.claude-pro1 … (if those dirs don't exist, limits stay empty)
   const H = os.homedir();
   const MAX = { configDir: path.join(H, '.claude'), email: 'max.mustermann@example.de' };
   const PRO1 = { configDir: path.join(H, '.claude-pro1'), email: 'max.privat@example.de' };
   const PRO2 = { configDir: path.join(H, '.claude-pro2'), email: 'mustermann.freelance@example.de' };
   await limits(PRO2, 93, 71);
-  console.log('Simulating three projects:', shop, docs, ml);
+  console.log('Simulating three projects:', shop, docs, ml, '(docs-site also gets Codex, pi and opencode; Codex and pi need `npm run demo:server`)');
   const s1 = Session(shop, MAX), s2 = Session(docs, PRO1), s3 = Session(ml, MAX);
   await s1.statusline('auth-audit', 9, 41, 62); await s2.statusline('accent-search', 7, 18, 34); await s3.statusline('train-baseline', 11, 41, 62);
   let five = 41;
   const ticker = setInterval(() => { five += 0.5; s1.statusline('auth-audit', 18, Math.round(five), 63).catch(() => {}); }, FAST ? 300 : 2000);
-  await Promise.all([shopWorkflow(s1), docsSession(s2), mlSession(s3)]);
+  const later = (ms, fn) => sleep(ms).then(fn);
+  await Promise.all([shopWorkflow(s1), docsSession(s2), mlSession(s3),
+    later(1500, () => codexFlow(CodexSession(docs, 'fix/accent-search'))),
+    later(2500, () => piFlow(PiSession(docs))),
+    later(3500, () => opencodeFlow(OpencodeSession(docs)))]);
   clearInterval(ticker);
   console.log('done');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "agent_tiles",
+  "project_id": "20ca18a9-345a-4268-8110-24155ca4bb9e"
+}

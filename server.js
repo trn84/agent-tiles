@@ -398,7 +398,7 @@ function accountSummary(a) {
 // Every source reports activity through ingestAgent / ingestFeed / ingestUsage / ingestTool / ingestSession:
 // the Claude Code handlers below and the adapters in adapters/*.js. Ids from other agents are namespaced
 // ("codex:<id>") so they cannot collide; Claude ids stay as they are (saved tile layouts keep working).
-const AGENT_KINDS = ['claude', 'codex', 'opencode', 'pi'];
+const AGENT_KINDS = ['claude', 'codex', 'opencode', 'pi', 'antigravity'];
 const nsId = (kind, id) => (!id || kind === 'claude' ? id || null : kind + ':' + id);
 
 function runKeyFor(runId, sessionId, isMain) {
@@ -420,7 +420,7 @@ function getRun(key, runId, runName, ts, sessionId) {
   return r;
 }
 
-// o = { agent, sessionId, agentId, parentAgentId, runId, runName, email, cwd, branch } – all optional except agent.
+// o = { agent, sessionId, agentId, parentAgentId, runId, runName, email, cwd, branch, type, prompt } – all optional except agent.
 // No agentId means the session's main agent.
 function ingestAgent(o, ts) {
   const kind = AGENT_KINDS.includes(o.agent) ? o.agent : 'claude';
@@ -441,7 +441,7 @@ function ingestAgent(o, ts) {
     const rk = runKeyFor(runId, s.id, isMain);
     const run = getRun(rk, runId, o.runName, ts, s.id);
     ag = { key, agentId, parentAgentId: nsId(kind, o.parentAgentId), sessionId: s.id,
-           runKey: rk, isMain, type: null, model: null, prompt: null, firstSeen: ts, lastSeen: ts,
+           runKey: rk, isMain, type: !isMain && o.type ? String(o.type) : null, model: null, prompt: o.prompt ? String(o.prompt) : null, firstSeen: ts, lastSeen: ts,
            cost: null, tokIn: 0, tokOut: 0, tokCache: 0, tools: 0, errors: 0, requests: 0,
            feed: [], toolIdx: new Map() };
     agents.set(key, ag);
@@ -455,6 +455,8 @@ function ingestAgent(o, ts) {
     getRun(ag.runKey, runId, o.runName, ts, ag.sessionId).agents.push(key);
   }
   if (!ag.parentAgentId && o.parentAgentId) ag.parentAgentId = nsId(kind, o.parentAgentId);
+  if (!ag.type && !ag.isMain && o.type) ag.type = String(o.type);
+  if (!ag.prompt && o.prompt) ag.prompt = String(o.prompt);
   if (ts > ag.lastSeen) ag.lastSeen = ts;
   const run = runs.get(ag.runKey);
   if (run && ts > run.lastSeen) { run.lastSeen = ts; dirtyMeta = true; }

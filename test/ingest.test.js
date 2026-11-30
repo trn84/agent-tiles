@@ -57,3 +57,39 @@ test('agent limits: the newest reading wins regardless of arrival order and is e
     assert.strictEqual((await srv.until((st) => st.agentLimits.codex?.at === 3000)).agentLimits.codex.fiveHour.pct, 30);
   } finally { await srv.stop(); }
 });
+
+test('antigravity inline adapter: namespaced IDs, shared project with Claude, and subagent type/prompt metadata', async () => {
+  const AG = `module.exports = (ctx) => ({ name: 'antigravity',
+    matchResource: (res) => res['service.name'] === 'dummy-ag',
+    logRecord(lr) {
+      const a = ctx.util.attrsToObj(lr.attributes);
+      const ag = ctx.ingest.agent({
+        agent: 'antigravity', sessionId: a.sid, agentId: a.aid || null,
+        parentAgentId: a.pid || null, cwd: a.cwd || null, type: a.type || null, prompt: a.prompt || null,
+      }, Date.now());
+      if (a.text) ctx.ingest.feed(ag, 'text', a.text, Date.now());
+    },
+    span: () => false });`;
+  let repo;
+  const srv = await startServer({ adapterSources: { 'antigravity.js': AG }, prepare: (home) => { repo = makeRepo(path.join(home, 'repo-ag')); } });
+  try {
+    const res = (svc, extra = {}) => ({ attributes: kv({ 'service.name': svc, ...extra }) });
+    await srv.post('/v1/logs', { resourceLogs: [{ resource: res('claude-code', { 'project.dir': repo }), scopeLogs: [{ logRecords: [{ attributes: kv({ 'session.id': 'c1', 'event.name': 'user_prompt', prompt: 'hi' }) }] }] }] });
+    await srv.post('/v1/logs', { resourceLogs: [{ resource: res('dummy-ag'), scopeLogs: [{ logRecords: [
+      { attributes: kv({ sid: 'ag-root', cwd: path.join(repo, 'sub'), text: 'main ready' }) },
+      { attributes: kv({ sid: 'ag-root', aid: 'ag-sub-1', type: 'Codebase Researcher', prompt: 'Inspect adapters', text: 'sub done' }) },
+    ] }] }] });
+    const s = await srv.until((st) => st.agents.some((a) => a.agentId === 'antigravity:ag-sub-1'));
+    const claude = s.sessions.find((x) => x.agent === 'claude');
+    const agSess = s.sessions.find((x) => x.agent === 'antigravity');
+    assert.ok(claude && agSess, 'both sessions present');
+    assert.strictEqual(agSess.id, 'antigravity:ag-root');
+    assert.strictEqual(agSess.projectKey, claude.projectKey, 'shares project with Claude session');
+    const sub = s.agents.find((a) => a.agentId === 'antigravity:ag-sub-1');
+    assert.ok(sub && !sub.isMain);
+    assert.strictEqual(sub.sessionId, 'antigravity:ag-root');
+    assert.strictEqual(sub.type, 'Codebase Researcher');
+    assert.strictEqual(sub.prompt, 'Inspect adapters');
+    assert.strictEqual(sub.cost, null);
+  } finally { await srv.stop(); }
+});

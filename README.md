@@ -8,13 +8,13 @@
 
 <p align="center"><a href="https://www.buymeacoffee.com/trn84"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=flat&logo=buy-me-a-coffee&logoColor=black" alt="Buy me a coffee"></a></p>
 
-A local live dashboard for coding agents: [Claude Code](https://code.claude.com), Codex, opencode and pi. It shows every running session, every subagent and every agent of a Claude Code workflow (`ultracode`) as a tile, grouped by project, along with the usage limits and accounts of Claude Code and Codex. Claude Code is set up by default; the other agents are opt-in (see [Other agents](#other-agents-codex-opencode-pi)).
+A local live dashboard for coding agents: [Claude Code](https://code.claude.com), Codex, opencode, pi and Antigravity. It shows every running session, every subagent and every agent of a Claude Code workflow (`ultracode`) as a tile, grouped by project, along with the usage limits and accounts of Claude Code and Codex. Claude Code is set up by default; the other agents are opt-in (see [Other agents](#other-agents-codex-opencode-pi-antigravity)).
 
 *Tessera* is Latin for a single stone of a mosaic. The project used to be called *agent-tiles*; the repository still has that name.
 
 ![tessera dashboard: three projects side by side, subagents at work and finishing with their results](docs/dashboard.gif)
 
-> Unofficial community project, not affiliated with or endorsed by Anthropic, OpenAI or the makers of opencode and pi.
+> Unofficial community project, not affiliated with or endorsed by Anthropic, OpenAI, Google or the makers of opencode and pi.
 
 ## Features
 
@@ -62,23 +62,24 @@ node setup.js uninstall    # remove everything (only its own settings entries)
 node setup.js install --no-autostart   # no background service; run `node server.js` yourself
 node setup.js install --no-statusline  # leave the status line alone (no limits in the dashboard)
 node setup.js install --no-shell       # no shell function (no account switching)
-node setup.js install --codex          # also connect Codex (likewise --opencode, --pi; --all-agents for all three)
+node setup.js install --codex          # also connect Codex (likewise --opencode, --pi, --antigravity; --all-agents for all four)
 node setup.js uninstall --codex        # disconnect only Codex; the dashboard and Claude Code stay set up
 ```
 
-Other agents are opt-in: a plain `install` changes Claude Code's config dirs only and doesn't touch any Codex, opencode or pi file. With an agent option, install configures Claude Code as before plus the selected agents, and prints whether you need to restart them:
+Other agents are opt-in: a plain `install` changes Claude Code's config dirs only and doesn't touch any Codex, opencode, pi or Antigravity file. With an agent option, install configures Claude Code as before plus the selected agents, and prints whether you need to restart them:
 
 | Option | install changes | uninstall removes |
 |---|---|---|
 | `--codex` | appends a block marked `# >>> tessera: Codex telemetry >>>` with an `[otel]` table to `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) | only that block; the rest of the file stays byte for byte |
 | `--opencode` | sets `env.OTEL_EXPORTER_OTLP_ENDPOINT` in opencode's service config `~/.config/opencode/service.json` (or `$XDG_CONFIG_HOME/opencode`, `$OPENCODE_CONFIG_DIR`); other keys, such as the service password, are kept, and `opencode.json`/`opencode.jsonc` are not touched | the original file (restored from the backup if you haven't changed it since, otherwise only that key is reset to its previous value) |
 | `--pi` | nothing; it is recorded as enabled in `~/.tessera/installed.json` | that record |
+| `--antigravity` | nothing; it is recorded as enabled in `~/.tessera/installed.json` | that record |
 
 Every changed file is backed up first as `<file>.bak-tessera-<time>` (`.bak-agent-tiles-<time>` before the rename); backups are kept after uninstall. What was added is recorded per agent in `~/.tessera/installed.json`. `uninstall` without an agent option removes everything, for every agent. An agent that is not installed is reported as not found and skipped. If a file can't be read or parsed (for Codex, setup asks the installed `codex` to load it, via `codex features list` on a temporary copy), it is left unchanged and the other agents are still configured. `node setup.js status` lists every agent as not found, installed but not configured, or configured, and, when the dashboard is running, when it last saw a session of that agent.
 
 If a config dir already contains telemetry settings (for example because your company collects them centrally), that dir is skipped. Use `--force` to overwrite them, though you usually don't want that. The same applies to other agents: an existing `[otel]` table in Codex's `config.toml`, or an existing `OTEL_EXPORTER_OTLP_ENDPOINT` in opencode's service config, is left alone with a warning. With `--force`, setup comments out the existing `[otel]` tables (lines prefixed with `# [tessera-disabled] `, restored on uninstall) or replaces the opencode value (restored on uninstall). Codex `otel` keys outside an `[otel]` table are never changed, even with `--force`; remove them by hand.
 
-Try it without real sessions: run `npm run demo:server`, then `npm run demo`. The demo replays three made-up projects: a 13-agent Claude workflow, one with Claude Code, Codex, opencode and pi side by side, and a Claude training run in the background. `demo:server` points the Codex and pi session folders into the demo dir, so your real sessions are neither shown nor touched. (Plain `node server.js` works too, but then the demo's Codex and pi sessions don't appear.) If your installed dashboard already uses port 4318, set another port for both commands, e.g. `PORT=4400 npm run demo:server` and `PORT=4400 npm run demo`.
+Try it without real sessions: run `npm run demo:server`, then `npm run demo`. The demo replays three made-up projects: a 13-agent Claude workflow, one with Claude Code, Codex, opencode, pi and Antigravity side by side, and a Claude training run in the background. `demo:server` points the Codex, pi and Antigravity session folders into the demo dir, so your real sessions are neither shown nor touched. (Plain `node server.js` works too, but then the demo's Codex, pi and Antigravity sessions don't appear.) If your installed dashboard already uses port 4318, set another port for both commands, e.g. `PORT=4400 npm run demo:server` and `PORT=4400 npm run demo`.
 
 ## Multiple accounts
 
@@ -157,7 +158,7 @@ OTEL_LOG_TOOL_DETAILS=1                   OTEL_LOG_TOOL_CONTENT=1        OTEL_LO
 
 Optionally, you can pin a session to a project with a custom resource attribute, for example via direnv: `export OTEL_RESOURCE_ATTRIBUTES=project.dir=$PWD`.
 
-## Other agents (Codex, opencode, pi)
+## Other agents (Codex, opencode, pi, Antigravity)
 
 Besides Claude Code, tessera can show sessions of other coding agents in the same mosaic. Each agent is connected only when you ask for it; a plain `node setup.js install` keeps configuring Claude Code only.
 
@@ -205,12 +206,22 @@ pi has no telemetry export, so tessera reads the session files pi writes anyway.
 - **Timing:** tessera reads appended lines about once a second and picks up new session files within about 2 seconds. Only files changed in the last 12 hours are read.
 - **Limitations:** tessera shows no live working or waiting state for pi sessions, only when entries were last written. pi writes an assistant message only after the model finishes, so a running reply shows up when it is complete. Cost is shown only when pi recorded a non-zero cost; otherwise it stays "–". Thinking blocks are not shown. Branches created with `/tree` show up in the order they were written, not as a tree. A `sessionDir` set in pi's `settings.json` or passed as `--session-dir` is not followed. Entry types tessera doesn't know are skipped and counted in the adapter stats.
 
+### Antigravity
+
+Google Antigravity (CLI `agy` and the Antigravity desktop app / IDE) has no built-in telemetry export, so tessera reads its local session transcripts directly. No Antigravity configuration (`settings.json` or `hooks.json`) is changed or needed. Start the dashboard and use Antigravity as usual.
+
+- **Source:** `~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl` and `~/.gemini/antigravity/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl` (falling back to `transcript.jsonl` when `transcript_full.jsonl` is absent), plus `history.jsonl` in each root for workspace paths and titles. Set `ANTIGRAVITY_HOME` (one dir) or `ANTIGRAVITY_DIRS` (path-delimiter-separated dirs) on the dashboard server to override the default roots.
+- **What is shown:** your prompts (with Antigravity's metadata wrapper stripped), assistant replies, tool calls (`run_command`, `read_file`, `edit_file`, `write_file`, `search_web`, `invoke_subagent`, etc.) with arguments, output, duration and errors, the model, and token usage. Subagents launched with `invoke_subagent` are linked as subagent tiles with pipes under their parent session. The project is the git root of the session's workspace from `history.jsonl`, or inferred from absolute file paths in tool arguments when `history.jsonl` has no entry.
+- **Timing:** tessera reads appended lines about once a second and picks up new sessions within about 2 seconds. Only transcripts modified in the last 12 hours are read. Transcript rewrites during compaction are handled idempotently by step index without duplicating entries or double-counting tokens.
+- **Limitations:** tessera shows no live working or waiting state for Antigravity sessions, only when entries were last written. Cost is not reported in transcripts and stays "–". Internal `thinking` text is not shown. Account switching and quota limits are not supported for Antigravity. Entry types tessera doesn't know are skipped and counted in the adapter stats.
+
 ## Privacy and security
 
 - With these settings, the prompts, file contents, commands and output of **all** sessions go to the dashboard, possibly including secrets. The server listens on `127.0.0.1` only and keeps data in memory. Sessions are forgotten after 12 quiet hours. If the dashboard isn't running, Claude Code simply drops the data.
 - **Codex** (`--codex`): your prompts (`log_user_prompt = true`), Codex's responses (`log_agent_responses = true`) and the start of every tool result (shell output, file contents; Codex truncates it to 2 KB by default) go to the dashboard. The export also contains your account email, which tessera keeps in `~/.tessera/accounts.json` to name the account. tessera never reads Codex's `auth.json` (tokens). If the dashboard isn't running, Codex drops the data.
 - **opencode** (`--opencode`): tool names, durations, error messages, shell commands, models, tokens and cost go to the dashboard. opencode currently exports no prompt, response or tool output text. Every opencode session served by the background service is included.
 - **pi** (`--pi` or not): tessera reads pi's local session files, which contain your prompts, responses and full tool output, as soon as the dashboard runs. Nothing is sent anywhere; the data stays in the dashboard's memory like everything else.
+- **Antigravity** (`--antigravity` or not): tessera reads Antigravity's local `history.jsonl` and transcript files under `~/.gemini/antigravity-cli` and `~/.gemini/antigravity`, which contain prompts, responses and tool outputs, as soon as the dashboard runs. Nothing is modified on disk or sent anywhere; the data stays in the dashboard's memory.
 - Never point these variables or settings at a remote backend.
 - Mutating API calls (switching accounts, adding accounts, clearing data) require a custom header and a localhost origin, so other websites open in your browser can't trigger them. Your machine's own Tailscale name and any origins in `ALLOWED_ORIGINS` are allowed too (see [Open it from your phone](#open-it-from-your-phone)).
 
@@ -247,7 +258,7 @@ npm test                  # Claude regression baseline + unit, adapter and setup
 | `public/index.html` | the whole UI (no build step) |
 | `setup.js` | install / uninstall / status / use / configure |
 | `statusline.js` | status line forwarder (limits per account, your own status line keeps working) |
-| `adapters/*.js` | source adapters for Codex, opencode and pi (Claude Code is handled in `server.js`) |
+| `adapters/*.js` | source adapters for Codex, opencode, pi and Antigravity (Claude Code is handled in `server.js`) |
 | `lib/tail.js` | tailer for append-only session files |
 | `test/simulate.js`, `test/demo-server.js` | demo data generator and demo server |
 | `test/regression.js`, `test/*.test.js` | Claude regression baseline and tests |

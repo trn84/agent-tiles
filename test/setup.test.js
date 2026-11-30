@@ -1,4 +1,4 @@
-// setup.js against a temporary HOME: default install leaves other agents alone, and --codex / --opencode / --pi
+// setup.js against a temporary HOME: default install leaves other agents alone, and --codex / --opencode / --pi / --antigravity
 // configure and unconfigure exactly what they add. Never touches the real HOME (HOME, PORT and agent dirs are overridden).
 'use strict';
 const test = require('node:test');
@@ -35,7 +35,13 @@ const backups = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) =>
 
 test('default install touches no non-Claude file', async (t) => {
   const s = await sandbox(t);
-  const files = { '.codex/config.toml': 'model = "o3"\n', '.config/opencode/opencode.jsonc': '{\n  // mine\n}\n', '.config/opencode/service.json': '{\n  "password": "x"\n}\n', '.pi/agent/sessions/a/s.jsonl': '{}\n' };
+  const files = {
+    '.codex/config.toml': 'model = "o3"\n',
+    '.config/opencode/opencode.jsonc': '{\n  // mine\n}\n',
+    '.config/opencode/service.json': '{\n  "password": "x"\n}\n',
+    '.pi/agent/sessions/a/s.jsonl': '{}\n',
+    '.gemini/antigravity-cli/brain/u1/.system_generated/logs/transcript_full.jsonl': '{}\n',
+  };
   for (const [f, c] of Object.entries(files)) s.write(f, c);
   const old = new Date('2020-01-01');
   for (const f of Object.keys(files)) fs.utimesSync(s.p(f), old, old);
@@ -46,7 +52,7 @@ test('default install touches no non-Claude file', async (t) => {
     assert.strictEqual(s.read(f), c, f);
     assert.strictEqual(fs.statSync(s.p(f)).mtimeMs, old.getTime(), f + ' mtime');
   }
-  for (const d of ['.codex', '.config/opencode', '.pi/agent']) assert.deepStrictEqual(fs.readdirSync(s.p(d)).sort(), Object.keys(files).filter((f) => f.startsWith(d + '/')).map((f) => f.slice(d.length + 1).split('/')[0]).sort(), d);
+  for (const d of ['.codex', '.config/opencode', '.pi/agent', '.gemini/antigravity-cli']) assert.deepStrictEqual(fs.readdirSync(s.p(d)).sort(), Object.keys(files).filter((f) => f.startsWith(d + '/')).map((f) => f.slice(d.length + 1).split('/')[0]).sort(), d);
   assert.deepStrictEqual(s.state().agents, {});
   assert.match(s.read('.claude/settings.json'), /OTEL_EXPORTER_OTLP_ENDPOINT/);
 });
@@ -194,20 +200,58 @@ test('status: not found without binaries, dashboard not running', async (t) => {
   const s = await sandbox(t, { pathOnlyNode: true });
   const r = s.run('status');
   assert.strictEqual(r.code, 0, r.out);
-  for (const a of ['codex', 'opencode', 'pi']) assert.match(r.out, new RegExp(`not found \\(no "${a}" on PATH`));
+  for (const a of ['codex', 'opencode', 'pi', 'agy']) assert.match(r.out, new RegExp(`not found \\(no "${a}" on PATH`));
   assert.match(r.out, /Claude Code\s+not configured · dashboard not running/);
-  const i = s.run(...INSTALL, '--codex');
+  const i = s.run(...INSTALL, '--codex', '--antigravity');
   assert.match(i.out, /⚠ Codex\s+not found/);
+  assert.match(i.out, /⚠ Antigravity\s+not found/);
   assert.ok(!fs.existsSync(s.p('.codex')));
+  assert.ok(!fs.existsSync(s.p('.gemini')));
+  assert.strictEqual(s.state().agents.antigravity, undefined);
+});
+
+test('antigravity: --antigravity enables without writing to ~/.gemini, status reports it, uninstall --antigravity disables only it', async (t) => {
+  const s = await sandbox(t, { pathOnlyNode: true });
+  const tf = '.gemini/antigravity-cli/brain/u1/.system_generated/logs/transcript_full.jsonl';
+  s.write(tf, '{"step_index":0}\n');
+  const old = new Date('2020-01-01');
+  fs.utimesSync(s.p(tf), old, old);
+
+  let r = s.run('status');
+  assert.match(r.out, /Antigravity\s+installed, not enabled \(node setup\.js install --antigravity\)/);
+
+  r = s.run(...INSTALL, '--antigravity');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /✓ Antigravity\s+enabled – sessions are read from/);
+  assert.match(r.out, /Antigravity: Antigravity needs no restart/);
+  assert.deepStrictEqual(s.state().agents.antigravity, { enabled: true });
+  assert.strictEqual(s.read(tf), '{"step_index":0}\n');
+  assert.strictEqual(fs.statSync(s.p(tf)).mtimeMs, old.getTime());
+  assert.deepStrictEqual(fs.readdirSync(s.p('.gemini/antigravity-cli')), ['brain']);
+
+  r = s.run('status');
+  assert.match(r.out, /Antigravity\s+enabled \(reads .*antigravity-cli[\\/]brain\)/);
+
+  r = s.run('uninstall', '--antigravity');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /Antigravity: disabled \(nothing was written\)/);
+  assert.strictEqual(s.state().agents.antigravity, undefined);
+  assert.ok(fs.existsSync(s.p('.tessera/installed.json')), 'targeted uninstall keeps dashboard and Claude Code');
+  assert.strictEqual(s.read(tf), '{"step_index":0}\n');
 });
 
 test('status: sessions seen recently, from the running dashboard', async (t) => {
   const s = await sandbox(t);
   fs.mkdirSync(s.p('.codex'));
   fs.mkdirSync(s.p('.pi/agent/sessions'), { recursive: true });
+  fs.mkdirSync(s.p('.gemini/antigravity-cli/brain'), { recursive: true });
   const srv = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(req.url === '/api/state' ? JSON.stringify({ sessions: [{ agent: 'codex', lastSeen: Date.now() - 5 * 60000 }, { agent: 'claude', lastSeen: Date.now() }] }) : '{}');
+    res.end(req.url === '/api/state' ? JSON.stringify({ sessions: [
+      { agent: 'codex', lastSeen: Date.now() - 5 * 60000 },
+      { agent: 'claude', lastSeen: Date.now() },
+      { agent: 'antigravity', lastSeen: Date.now() - 2 * 60000 },
+    ] }) : '{}');
   });
   await new Promise((r) => srv.listen(s.port, '127.0.0.1', r));
   t.after(() => srv.close());
@@ -219,6 +263,7 @@ test('status: sessions seen recently, from the running dashboard', async (t) => 
   assert.match(r, /Codex\s+.*· sessions seen, last 5 min ago/);
   assert.match(r, /Claude Code\s+.*· sessions seen, last just now/);
   assert.match(r, /pi\s+installed, not enabled.*· no sessions seen/);
+  assert.match(r, /Antigravity\s+installed, not enabled.*· sessions seen, last 2 min ago/);
 });
 
 test('full uninstall removes what setup added for every agent', async (t) => {
@@ -227,15 +272,17 @@ test('full uninstall removes what setup added for every agent', async (t) => {
   s.write('.codex/config.toml', toml);
   fs.mkdirSync(s.p('.config/opencode'), { recursive: true });
   fs.mkdirSync(s.p('.pi/agent/sessions'), { recursive: true });
+  fs.mkdirSync(s.p('.gemini/antigravity-cli/brain'), { recursive: true });
   let r = s.run(...INSTALL, '--all-agents');
   assert.strictEqual(r.code, 0, r.out);
   assert.match(r.out, /3\. Other agents/);
-  assert.deepStrictEqual(Object.keys(s.state().agents).sort(), ['codex', 'opencode', 'pi']);
+  assert.deepStrictEqual(Object.keys(s.state().agents).sort(), ['antigravity', 'codex', 'opencode', 'pi']);
   r = s.run('uninstall');
   assert.strictEqual(r.code, 0, r.out);
   assert.strictEqual(s.read('.codex/config.toml'), toml);
   assert.ok(!fs.existsSync(s.p('.config/opencode/service.json')));
   assert.ok(!fs.existsSync(s.p('.tessera/installed.json')));
+  assert.ok(fs.existsSync(s.p('.gemini/antigravity-cli/brain')), 'full uninstall keeps ~/.gemini untouched');
 });
 
 // ---------------------------------------------------------------- Move from ~/.claude-agent-tiles to ~/.tessera

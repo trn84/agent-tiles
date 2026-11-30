@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Replays made-up coding-agent sessions into the dashboard:
 //   project "shop-backend": Claude Code with an ultracode workflow (13 agents)
-//   project "docs-site":    all four agents – Claude Code whose main agent starts three Explore subagents, Codex, pi, opencode
+//   project "docs-site":    all five agents – Claude Code whose main agent starts three Explore subagents, Codex, pi, opencode, Antigravity (with subagent)
 //   project "ml-pipeline":  a Claude Code training run in the background, a subagent that sleeps until the checkpoint exists
-// Claude Code and opencode arrive as OTLP (formats as in Claude Code 2.1.332 / opencode 2.4.2); Codex and pi are
+// Claude Code and opencode arrive as OTLP (formats as in Claude Code 2.1.332 / opencode 2.4.2); Codex, pi and Antigravity are
 // written as session files into the demo dir – start the server with `npm run demo:server` so it reads them.
 // Claude Code tools first show up as running (API response body), their result follows later; subagents hand back a result.
 // The demo repos are created in the temp dir. Usage: node test/simulate.js [--fast]
@@ -211,7 +211,7 @@ async function mlSession(S) {
 }
 
 // ---------------------------------------------------------------- Other agents
-const CODEX_HOME = path.join(DEMO, 'codex-home'), PI_DIR = path.join(DEMO, 'pi-agent'); // same paths as test/demo-server.js
+const CODEX_HOME = path.join(DEMO, 'codex-home'), PI_DIR = path.join(DEMO, 'pi-agent'), AG_HOME = path.join(DEMO, 'antigravity-home'); // same paths as test/demo-server.js
 const nano = (ms) => String(BigInt(ms) * 1000000n);
 const append = (file, obj) => fs.appendFileSync(file, JSON.stringify(obj) + '\n');
 
@@ -331,18 +331,66 @@ async function opencodeFlow(O) {
   await O.step('stop', 7000, 210, 6500, 0.0049);
 }
 
+// Antigravity: history.jsonl + brain/<uuid>/.system_generated/logs/transcript_full.jsonl, with a linked subagent
+function AntigravitySession(dir, title) {
+  const id = crypto.randomUUID();
+  const makeTranscript = (cid) => {
+    const p = path.join(AG_HOME, 'brain', cid, '.system_generated', 'logs', 'transcript_full.jsonl');
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    let idx = 0;
+    return {
+      id: cid,
+      user: (text) => append(p, { step_index: idx++, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: new Date().toISOString(), content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` }),
+      plan: (content, calls = [], model = 'gemini-4-neon-high', tok = [1600, 1200, 180]) => append(p, {
+        step_index: idx++, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: new Date().toISOString(),
+        model, input_tokens: tok[0], cache_read_tokens: tok[1], output_tokens: tok[2],
+        ...(content ? { content } : {}), ...(calls.length ? { tool_calls: calls } : {}),
+      }),
+      result: (out, status = 'DONE') => {
+        const nowIso = new Date().toISOString();
+        append(p, { step_index: idx++, source: 'MODEL', type: 'GENERIC', status, created_at: nowIso, content: `Created At: ${nowIso}\nCompleted At: ${nowIso}\n${out}` });
+      },
+    };
+  };
+  fs.mkdirSync(AG_HOME, { recursive: true });
+  append(path.join(AG_HOME, 'history.jsonl'), { conversationId: id, workspace: dir, display: title, timestamp: new Date().toISOString() });
+  return { main: makeTranscript(id), sub: () => makeTranscript(crypto.randomUUID()) };
+}
+async function antigravityFlow(A, dir) {
+  const { main } = A;
+  const sub = A.sub();
+  main.user('Audit the docs search links and check broken anchors.');
+  await sleep(900);
+  main.plan('Scanning markdown links and launching a research subagent for anchor verification.', [
+    { name: 'run_command', args: { CommandLine: 'rg -n "\\]\\(#" docs/', toolSummary: 'Find anchor links' } },
+    { name: 'invoke_subagent', args: { TypeName: 'research', Role: 'Link Auditor', Prompt: 'Verify every heading anchor referenced in docs/' } },
+  ]);
+  await sleep(700);
+  main.result('Command exited with code 0.\n\nCommand output:\ndocs/search.md:14:[see folding](#accent-folding)');
+  main.result(JSON.stringify({ conversationId: sub.id }));
+  sub.user('Verify every heading anchor referenced in docs/');
+  await sleep(600);
+  sub.plan(null, [{ name: 'read_file', args: { Path: path.join(dir, 'docs', 'search.md') } }], 'gemini-4-flash', [700, 200, 90]);
+  await sleep(500);
+  sub.result('Showing lines 1-20 of 20\n## Accent folding');
+  await sleep(600);
+  sub.plan('All 12 internal anchors match headings in docs/.', [], 'gemini-4-flash', [800, 500, 60]);
+  await sleep(700);
+  main.plan('Audit finished: all internal anchors are valid and matched.', [], 'gemini-4-neon-high', [1900, 2400, 110]);
+}
+
 (async () => {
   const shop = makeRepo('shop-backend', 'main');
   const docs = makeRepo('docs-site', 'fix/accent-search');
   const ml = makeRepo('ml-pipeline', 'exp/baseline');
-  for (const d of [CODEX_HOME, PI_DIR]) fs.rmSync(d, { recursive: true, force: true }); // fresh session files per run
+  for (const d of [CODEX_HOME, PI_DIR, AG_HOME]) fs.rmSync(d, { recursive: true, force: true }); // fresh session files per run
   // Accounts: default (Max) + Pro accounts in ~/.claude-pro1 … (if those dirs don't exist, limits stay empty)
   const H = os.homedir();
   const MAX = { configDir: path.join(H, '.claude'), email: 'max.mustermann@example.de' };
   const PRO1 = { configDir: path.join(H, '.claude-pro1'), email: 'max.privat@example.de' };
   const PRO2 = { configDir: path.join(H, '.claude-pro2'), email: 'mustermann.freelance@example.de' };
   await limits(PRO2, 93, 71);
-  console.log('Simulating three projects:', shop, docs, ml, '(docs-site also gets Codex, pi and opencode; Codex and pi need `npm run demo:server`)');
+  console.log('Simulating three projects:', shop, docs, ml, '(docs-site also gets Codex, pi, opencode and Antigravity; Codex, pi and Antigravity need `npm run demo:server`)');
   const s1 = Session(shop, MAX), s2 = Session(docs, PRO1), s3 = Session(ml, MAX);
   await s1.statusline('auth-audit', 9, 41, 62); await s2.statusline('accent-search', 7, 18, 34); await s3.statusline('train-baseline', 11, 41, 62);
   let five = 41;
@@ -351,7 +399,8 @@ async function opencodeFlow(O) {
   await Promise.all([shopWorkflow(s1), docsSession(s2), mlSession(s3),
     later(1500, () => codexFlow(CodexSession(docs, 'fix/accent-search'))),
     later(2500, () => piFlow(PiSession(docs))),
-    later(3500, () => opencodeFlow(OpencodeSession(docs)))]);
+    later(3500, () => opencodeFlow(OpencodeSession(docs))),
+    later(4000, () => antigravityFlow(AntigravitySession(docs, 'docs-link-audit'), docs))]);
   clearInterval(ticker);
   console.log('done');
 })().catch((e) => { console.error(e); process.exit(1); });

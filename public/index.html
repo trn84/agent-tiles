@@ -16,7 +16,7 @@
     --hdr: rgba(14,16,19,.94); --code-bg: #0f1215; --hover: rgba(255,255,255,.03); --sess-bg: rgba(255,255,255,.012);
     --shadow: rgba(0,0,0,.5); --tile-act: #2d4a3a; --tile-err: #4a2d2d; --diff: #3b5b8a;
     --pipe: #343b47; --pipe-in: #1b1f25;
-    --ag-claude: #d98a5f; --ag-codex: #8fb4ff; --ag-opencode: #5fcfc0; --ag-pi: #e0a3d8;
+    --ag-claude: #d98a5f; --ag-codex: #8fb4ff; --ag-opencode: #5fcfc0; --ag-pi: #e0a3d8; --ag-antigravity: #7cd67c;
     color-scheme: dark;
   }
   :root[data-theme="light"] {
@@ -26,7 +26,7 @@
     --hdr: rgba(245,246,248,.92); --code-bg: #f2f4f7; --hover: rgba(0,0,0,.035); --sess-bg: rgba(0,0,0,.012);
     --shadow: rgba(20,30,45,.18); --tile-act: #9fd3b6; --tile-err: #efb9b9; --diff: #8fb0e0;
     --pipe: #b8c1ce; --pipe-in: #eef1f5;
-    --ag-claude: #c2653a; --ag-codex: #2f62c4; --ag-opencode: #138a7c; --ag-pi: #a2479a;
+    --ag-claude: #c2653a; --ag-codex: #2f62c4; --ag-opencode: #138a7c; --ag-pi: #a2479a; --ag-antigravity: #257a3e;
     color-scheme: light;
   }
   * { box-sizing: border-box; }
@@ -131,7 +131,7 @@
   /* Agent kind badge (letter mark) and filter */
   .ab { flex: none; display: inline-grid; place-items: center; min-width: 17px; height: 16px; padding: 0 3px; border-radius: 4px; font: 700 9.5px/1 var(--mono); letter-spacing: -.3px;
         color: var(--agc); background: color-mix(in srgb, var(--agc) 16%, transparent); border: 1px solid color-mix(in srgb, var(--agc) 45%, transparent); cursor: default; }
-  .ab.claude { --agc: var(--ag-claude); } .ab.codex { --agc: var(--ag-codex); } .ab.opencode { --agc: var(--ag-opencode); } .ab.pi { --agc: var(--ag-pi); }
+  .ab.claude { --agc: var(--ag-claude); } .ab.codex { --agc: var(--ag-codex); } .ab.opencode { --agc: var(--ag-opencode); } .ab.pi { --agc: var(--ag-pi); } .ab.antigravity { --agc: var(--ag-antigravity); }
   .abw { display: contents; }
   .agf { display: inline-flex; gap: 3px; }
   .agf button { border: 0; background: transparent; padding: 2px; border-radius: 5px; cursor: pointer; display: inline-flex; }
@@ -421,13 +421,13 @@ const isActive = (a) => nowSrv() - a.lastSeen < ACTIVE_MS || BUSY.has(agentActiv
 const sumCost = (items) => items.reduce((x, it) => (it.cost == null ? x : (x || 0) + it.cost), null);
 
 // ------------------------------------------------------------ Agent kinds
-const AGENT_KINDS = { claude: { name: 'Claude Code', mark: 'C' }, codex: { name: 'Codex', mark: 'Cx' }, opencode: { name: 'opencode', mark: 'oc' }, pi: { name: 'pi', mark: 'π' } };
+const AGENT_KINDS = { claude: { name: 'Claude Code', mark: 'C' }, codex: { name: 'Codex', mark: 'Cx' }, opencode: { name: 'opencode', mark: 'oc' }, pi: { name: 'pi', mark: 'π' }, antigravity: { name: 'Antigravity', mark: 'Ag' } };
 const kindOf = (s) => (s?.agent && AGENT_KINDS[s.agent] ? s.agent : 'claude');
 const agentName = (k) => AGENT_KINDS[k]?.name || k;
 const agentKindOfAgent = (a) => kindOf(S.sessions.get(a.sessionId));
 const badgeHtml = (k) => `<span class="ab ${esc(k)}" role="img" aria-label="${esc(agentName(k))}" title="${esc(agentName(k))}">${esc(AGENT_KINDS[k]?.mark || '?')}</span>`;
 const sessShown = (s) => !S.hiddenKinds.has(kindOf(s));
-const shortId = (id, n) => String(id || '').replace(/^(codex|opencode|pi):/, '').slice(0, n); // ids without the agent namespace
+const shortId = (id, n) => String(id || '').replace(/^(codex|opencode|pi|antigravity):/, '').slice(0, n); // ids without the agent namespace
 
 // ------------------------------------------------------------ Sessions & projects
 const WAIT = { 'permission prompt': 'permission', 'input needed': 'input', 'sandbox request': 'sandbox approval', 'worker request': 'worker request', 'dialog open': 'dialog open' };
@@ -1329,7 +1329,8 @@ function emptyHtml() {
   ${badgeHtml('claude')} Claude Code: <code>node setup.js install</code> – quit sessions that are already running once and continue them with <code>claude -c</code>.<br>
   ${badgeHtml('codex')} Codex: <code>node setup.js install --codex</code><br>
   ${badgeHtml('opencode')} opencode: <code>node setup.js install --opencode</code><br>
-  ${badgeHtml('pi')} pi: no config needed, its session files are read directly (<code>node setup.js install --pi</code> reports what it finds).<br><br>
+  ${badgeHtml('pi')} pi: no config needed, its session files are read directly (<code>node setup.js install --pi</code> reports what it finds).<br>
+  ${badgeHtml('antigravity')} Antigravity: no config needed, its session files are read directly (<code>node setup.js install --antigravity</code> reports what it finds).<br><br>
   Each project (git repo) gets a tab, each session a section, each subagent a tile.<br><br>
   OTLP endpoint: <code>${esc(location.origin)}</code> · protocol <code>http/json</code> · session status: ${esc(S.stats.poll || '–')}${src ? ` · events seen: ${src}` : ''}</div>`;
 }

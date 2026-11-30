@@ -10,11 +10,12 @@
 //
 // Options: --no-autostart, --no-statusline (no limit display), --no-shell (no shell function),
 //          --force (overwrite existing third-party OTEL settings)
-// Other agents (opt-in, install and uninstall): --codex, --opencode, --pi, --all-agents
-//   install --codex      also send Codex telemetry to the dashboard ([otel] block in $CODEX_HOME/config.toml)
-//   install --opencode   also send opencode telemetry (env entry in the opencode service config service.json)
-//   install --pi         mark pi as enabled (nothing is written; tessera reads ~/.pi/agent/sessions)
-//   uninstall --codex    remove only what setup added for Codex (no agent option: remove everything)
+// Other agents (opt-in, install and uninstall): --codex, --opencode, --pi, --antigravity, --all-agents
+//   install --codex        also send Codex telemetry to the dashboard ([otel] block in $CODEX_HOME/config.toml)
+//   install --opencode     also send opencode telemetry (env entry in the opencode service config service.json)
+//   install --pi           mark pi as enabled (nothing is written; tessera reads ~/.pi/agent/sessions)
+//   install --antigravity  mark Antigravity as enabled (nothing is written; tessera reads ~/.gemini/antigravity*/brain)
+//   uninstall --codex      remove only what setup added for Codex (no agent option: remove everything)
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -45,7 +46,7 @@ const FORCE = args.includes('--force');
 const AUTOSTART = !args.includes('--no-autostart');
 const NO_STATUSLINE = args.includes('--no-statusline');
 const NO_SHELL = args.includes('--no-shell');
-const OTHER_AGENTS = ['codex', 'opencode', 'pi'];
+const OTHER_AGENTS = ['codex', 'opencode', 'pi', 'antigravity'];
 const SELECTED = OTHER_AGENTS.filter((a) => args.includes('--all-agents') || args.includes('--' + a));
 
 const say = (...m) => console.log(...m);
@@ -459,7 +460,33 @@ const pi = {
   unconfigure(st) { if (!st.agents.pi) return null; delete st.agents.pi; return 'disabled (nothing was written)'; },
   status(st) { return !this.found() ? null : st.agents.pi ? `enabled (reads ${piSessions()})` : 'installed, not enabled (node setup.js install --pi)'; },
 };
-const AGENTS = { codex, opencode, pi };
+
+// Antigravity: nothing to write – tessera reads its local session transcripts. --antigravity only records that it is enabled.
+const expandHome = (p) => (p.startsWith('~') ? path.join(HOME, p.slice(1)) : p);
+function antigravityDirs() {
+  if (process.env.ANTIGRAVITY_DIRS) return process.env.ANTIGRAVITY_DIRS.split(path.delimiter).map((p) => p.trim()).filter(Boolean).map((p) => path.resolve(expandHome(p)));
+  if (process.env.ANTIGRAVITY_HOME) return [path.resolve(expandHome(process.env.ANTIGRAVITY_HOME))];
+  return [path.join(HOME, '.gemini', 'antigravity-cli'), path.join(HOME, '.gemini', 'antigravity')];
+}
+function antigravityBrains() {
+  const dirs = antigravityDirs();
+  const existing = dirs.filter(isDir);
+  return (existing.length ? existing : dirs).map((d) => path.join(d, 'brain'));
+}
+const antigravity = {
+  label: 'Antigravity',
+  bin: 'agy',
+  found: () => !!onPath('agy') || !!onPath('antigravity') || antigravityDirs().some(isDir),
+  configure(st) {
+    st.agents.antigravity = { enabled: true };
+    const brains = antigravityBrains();
+    const list = brains.map((b) => b + (isDir(b) ? '' : ' (does not exist yet)')).join(', ');
+    return { ok: true, msg: `enabled – sessions are read from ${list}`, hint: 'Antigravity needs no restart: new session entries appear within seconds.' };
+  },
+  unconfigure(st) { if (!st.agents.antigravity) return null; delete st.agents.antigravity; return 'disabled (nothing was written)'; },
+  status(st) { return !this.found() ? null : st.agents.antigravity ? `enabled (reads ${antigravityBrains().join(', ')})` : 'installed, not enabled (node setup.js install --antigravity)'; },
+};
+const AGENTS = { codex, opencode, pi, antigravity };
 
 // Additional Codex accounts: the Codex block in another home. The same functions run with CODEX_HOME and the
 // state record swapped; each extra home is recorded in st.codexHomes[dir], so uninstall removes exactly that.
@@ -488,9 +515,9 @@ function configureAgents(st) { // → restart hints
   const hints = [];
   for (const name of SELECTED) {
     const a = AGENTS[name];
-    if (!a.found()) { say(`  ⚠ ${a.label.padEnd(9)} not found (no "${name}" on PATH and no config dir) – skipped`); continue; }
+    if (!a.found()) { say(`  ⚠ ${a.label.padEnd(11)} not found (no "${a.bin || name}" on PATH and no config dir) – skipped`); continue; }
     let res; try { res = a.configure(st); } catch (e) { res = { ok: false, msg: e.message }; }
-    say(`  ${res.ok ? '✓' : '⚠'} ${a.label.padEnd(9)} ${res.msg}`);
+    say(`  ${res.ok ? '✓' : '⚠'} ${a.label.padEnd(11)} ${res.msg}`);
     if (res.ok && res.hint) hints.push(`${a.label}: ${res.hint}`);
   }
   return hints;
@@ -734,7 +761,7 @@ async function install() {
     (settings are only read at startup).
   • Open a new terminal (or  source ~/.zshrc ) so account switching takes effect.
   • Add more accounts in the dashboard (account menu, top right).
-${hints.map((h) => `  • ${h}\n`).join('')}  • Codex, opencode and pi are optional: node setup.js install --codex | --opencode | --pi | --all-agents
+${hints.map((h) => `  • ${h}\n`).join('')}  • Codex, opencode, pi and Antigravity are optional: node setup.js install --codex | --opencode | --pi | --antigravity | --all-agents
 `);
 }
 
@@ -785,7 +812,7 @@ async function status() {
   say(`  ${'Claude Code'.padEnd(12)} ${claudeOk ? 'configured for tessera (see Accounts)' : 'not configured'} · ${seenText('claude')}`);
   for (const [name, a] of Object.entries(AGENTS)) {
     const s = a.status(st);
-    say(`  ${a.label.padEnd(12)} ${s ? `${s} · ${seenText(name)}` : `not found (no "${name}" on PATH, no config dir)`}`);
+    say(`  ${a.label.padEnd(12)} ${s ? `${s} · ${seenText(name)}` : `not found (no "${a.bin || name}" on PATH, no config dir)`}`);
   }
   say(`Log:         ${LOG}`);
 }
@@ -829,5 +856,5 @@ cmds['print-autostart'] = () => {
   say(JSON.stringify({ label: LABEL, unit: UNIT, plistPath, unitPath, winStartup, plist: plistText(node, server), unitFile: unitText(node, server), vbs: vbsText(node, server) }));
 };
 Promise.resolve()
-  .then(cmds[cmd] || (() => say('Usage: node setup.js install | uninstall | status | use <account> | configure <dir>\n        [--no-autostart] [--no-statusline] [--no-shell] [--force]\n        [--codex] [--opencode] [--pi] [--all-agents]   (install and uninstall; other agents are opt-in)')))
+  .then(cmds[cmd] || (() => say('Usage: node setup.js install | uninstall | status | use <account> | configure <dir>\n        [--no-autostart] [--no-statusline] [--no-shell] [--force]\n        [--codex] [--opencode] [--pi] [--antigravity] [--all-agents]   (install and uninstall; other agents are opt-in)')))
   .catch((e) => die(e.stack || e.message));

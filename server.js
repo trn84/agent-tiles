@@ -52,6 +52,7 @@ const stats = { logs: 0, spans: 0, lastIngest: 0, protobufWarned: false, poll: '
 const adapterStats = (name) => stats.adapters[name] || (stats.adapters[name] = { seen: 0, skipped: 0 });
 
 const now = () => Date.now();
+const STARTED_AT = now();
 
 function attrsToObj(list) {
   const o = {};
@@ -300,7 +301,75 @@ async function resolveSession(s) {
     }
   } catch { /* retry later */ }
 }
-setInterval(() => { for (const s of sessions.values()) if (s.agent === 'claude' && (!s.cwd || !s.accountDir)) resolveSession(s); }, 5000);
+setInterval(() => {
+  for (const s of sessions.values()) {
+    if (s.agent !== 'claude') continue;
+    if (!s.cwd || !s.accountDir) resolveSession(s);
+    // Only sessions that were already running when the dashboard started: newer ones are fully covered by telemetry
+    if (s.live && !backfillTried.has(s.id) && (s.live.startedAt || s.firstSeen) < STARTED_AT) backfillMain(s);
+  }
+}, 5000);
+
+// After a dashboard (re)start, a live session's main agent only comes back with its next telemetry event, which can take
+// long (e.g. while it waits for subagents). Until then its tile is rebuilt from the tail of the session transcript
+// <config dir>/projects/<folder>/<session-id>.jsonl (internal format, best effort). Doesn't count as telemetry.
+const backfillTried = new Set();
+async function findSessionTranscript(s) {
+  const dirs = [...accounts.keys()].sort((a, b) => (s.accountDir && sameDir(b, s.accountDir)) - (s.accountDir && sameDir(a, s.accountDir)));
+  for (const d of dirs) {
+    const pdir = path.join(d, 'projects');
+    for (const folder of await fsp.readdir(pdir).catch(() => [])) {
+      const f = path.join(pdir, folder, s.id + '.jsonl');
+      if (await fsp.access(f).then(() => true, () => false)) return f;
+    }
+  }
+  return null;
+}
+const blockText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '');
+async function backfillMain(s) {
+  if (backfillTried.has(s.id)) return;
+  backfillTried.add(s.id);
+  try {
+    const f = await findSessionTranscript(s); if (!f) return;
+    let text;
+    const fh = await fsp.open(f, 'r');
+    try {
+      const { size } = await fh.stat(); const len = Math.min(size, 4 * 1024 * 1024); const buf = Buffer.alloc(len);
+      await fh.read(buf, 0, len, size - len); text = buf.toString('utf8');
+    } finally { await fh.close(); }
+    const items = []; const results = new Map(); let model = null;
+    for (const line of text.split('\n')) {
+      let o; try { o = JSON.parse(line); } catch { continue; } // the first line of the tail may be cut off
+      if ((o.type !== 'user' && o.type !== 'assistant') || o.isSidechain || o.isMeta || !o.message) continue;
+      const ts = Date.parse(o.timestamp) || 0; const c = o.message.content;
+      if (o.type === 'user') {
+        if (Array.isArray(c)) for (const b of c) if (b?.type === 'tool_result') results.set(b.tool_use_id, { output: blockText(b.content), ok: !b.is_error });
+        const u = blockText(c).trim();
+        if (u && !u.startsWith('<')) items.push({ t: 'user', ts, text: u }); // skips command / hook / system wrappers
+      } else {
+        if (o.message.model && o.message.model !== '<synthetic>') model = o.message.model;
+        for (const b of Array.isArray(c) ? c : []) {
+          if (b.type === 'text' && b.text?.trim()) items.push({ t: 'text', ts, text: b.text });
+          else if (b.type === 'tool_use') items.push({ t: 'tool', ts, id: b.id, name: b.name, input: b.input });
+        }
+      }
+    }
+    if (!items.length || !sessions.has(s.id) || removedSessions.has(s.id)) return;
+    const existing = agents.get('main|' + s.id); // telemetry may have arrived already: only add what came before it
+    const cutoff = existing ? existing.firstSeen : Infinity;
+    const keep = items.filter((e) => e.ts < cutoff).slice(-MAX_FEED);
+    if (!keep.length) return;
+    const ag = existing || ingestAgent({ agent: 'claude', sessionId: s.id, backfill: true }, keep[0].ts);
+    if (!ag.model && model) ag.model = model;
+    keep.forEach((e, i) => {
+      if (e.t === 'tool') { const r = results.get(e.id); ingestTool(ag, { id: e.id, ts: e.ts, seq: i, name: e.name, input: e.input, output: r?.output || null, ok: r ? r.ok : null }); }
+      else pushFeed(ag, { t: e.t, ts: e.ts, seq: i, text: clip(e.text, MAX_OUTPUT) });
+    });
+    if (!ag.prompt) ag.prompt = [...keep].reverse().find((e) => e.t === 'user')?.text || null;
+    if (keep.at(-1).ts > ag.lastSeen) ag.lastSeen = keep.at(-1).ts;
+    dirty.add(ag.key); dirtyMeta = true;
+  } catch (e) { console.error('Transcript backfill', s.id, e.message); }
+}
 
 // Live status via "claude agents --json" (documented interface) – per config dir.
 // Polled: the default account, the active account and accounts with sessions in the last hour.
@@ -431,9 +500,9 @@ function ingestAgent(o, ts) {
   if (agentId && !session && byAgentId.has(agentId)) session = agents.get(byAgentId.get(agentId))?.sessionId || null;
   const key = agentId ? (session || '?') + '|' + agentId : 'main|' + (session || 'unknown');
 
-  if (session) removedSessions.delete(session); // real telemetry: the session is alive after all
+  if (session && !o.backfill) removedSessions.delete(session); // real telemetry: the session is alive after all
   const s = getSession(session, ts, kind);
-  s.telemetry = true;
+  if (!o.backfill) s.telemetry = true;
   if (!s.email && o.email) { s.email = o.email; dirtyMeta = true; }
   if (!s.cwd && o.cwd) setCwd(s, o.cwd, o.branch || null);
 
@@ -972,7 +1041,7 @@ function meta() {
   return { sessions: [...sessions.values()].map(sessionSummary), runs: [...runs.values()].map(runSummary),
            accounts: [...accounts.values()].map(accountSummary).concat([...codexAccounts.values()].map(codexAccountSummary)),
            activeDir: activeDir(), activeCodexDir: activeCodexDir(), agentLimits: headerLimits(),
-           stats: { ...stats, polling: POLL_SESSIONS, platform: process.platform } };
+           stats: { ...stats, polling: POLL_SESSIONS, platform: process.platform, startedAt: STARTED_AT } };
 }
 function snapshot(tileFeed = TILE_FEED) { return { now: now(), ...meta(), agents: [...agents.values()].map((a) => agentSummary(a, false, tileFeed)) }; }
 

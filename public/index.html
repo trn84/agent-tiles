@@ -693,7 +693,11 @@ function renderSession(el, s, full, changed, keepTiles) {
     s.firstPrompt ? '“' + s.firstPrompt.slice(0, 90) + '”' : null].filter(Boolean);
   const info = bits.map((b) => b.startsWith('“') || b.startsWith('⎇') || b.startsWith('/') ? esc(b) : b).join(' · ');
   const ie = el.querySelector('.info'); if (ie.innerHTML !== info) ie.innerHTML = info;
-  const hint = s.hint || (kind === 'claude' && !s.telemetry ? 'No telemetry from this session. It was probably started before setup: quit it and continue with “claude -c” in the same folder.' : '');
+  // A session that was already running when the dashboard (re)started sends telemetry only with its next step
+  const before = (s.live?.startedAt || s.firstSeen) < (S.stats.startedAt || 0);
+  const hint = s.hint || (kind === 'claude' && !s.telemetry ? (before
+    ? 'No telemetry since the dashboard started; earlier steps come from the transcript. If it stays like this while the session works, it was started before setup: quit it and continue with “claude -c” in the same folder.'
+    : 'No telemetry from this session. It was probably started before setup: quit it and continue with “claude -c” in the same folder.') : '');
   const he = el.querySelector('.hint'); he.textContent = hint; he.style.display = hint ? '' : 'none';
   el.querySelector('.tcl').style.display = closed ? 'none' : '';
   el.querySelector('.rms').style.display = kind === 'claude' && !s.telemetry ? '' : 'none'; // zombie: listed live, never sent telemetry

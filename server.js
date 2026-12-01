@@ -45,6 +45,7 @@ const sessions = new Map(); // sessionId -> session
 const runs = new Map();     // runKey -> run
 const agents = new Map();   // agentKey -> agent
 const byAgentId = new Map();// agent_id -> agentKey (for spans without session.id)
+const removedSessions = new Map(); // sessionId -> time removed by the user; polling/status line don't bring it back, telemetry does
 const dirty = new Set();
 let dirtyMeta = false;
 const stats = { logs: 0, spans: 0, lastIngest: 0, protobufWarned: false, poll: 'off', adapters: {} };
@@ -317,7 +318,7 @@ function pollLiveFor(dir) {
     if ((Array.isArray(list) ? list : []).some((e) => e.kind === 'interactive')) stats.pollInteractive = true;
     const t = now(); liveSeen.set(dir, t);
     for (const e of Array.isArray(list) ? list : []) {
-      if (!e.sessionId) continue;
+      if (!e.sessionId || removedSessions.has(e.sessionId)) continue;
       const s = getSession(e.sessionId, Math.min(t, e.startedAt || t));
       s.lastSeen = Math.max(s.lastSeen, e.startedAt || 0);
       s.live = { status: e.status || null, state: e.state || null, waitingFor: e.waitingFor || null,
@@ -343,7 +344,7 @@ if (POLL_SESSIONS) { setInterval(pollLive, 6000); setTimeout(pollLive, 500); }
 function ingestStatusline(d, configDir) {
   const t = now();
   const dir = path.resolve(configDir || DEFAULT_DIR);
-  if (d.session_id) {
+  if (d.session_id && !removedSessions.has(d.session_id)) {
     const s = getSession(d.session_id, t);
     s.accountDir = dir;
     const wd = d.workspace?.project_dir || d.workspace?.current_dir || d.cwd;
@@ -430,6 +431,7 @@ function ingestAgent(o, ts) {
   if (agentId && !session && byAgentId.has(agentId)) session = agents.get(byAgentId.get(agentId))?.sessionId || null;
   const key = agentId ? (session || '?') + '|' + agentId : 'main|' + (session || 'unknown');
 
+  if (session) removedSessions.delete(session); // real telemetry: the session is alive after all
   const s = getSession(session, ts, kind);
   s.telemetry = true;
   if (!s.email && o.email) { s.email = o.email; dirtyMeta = true; }
@@ -598,6 +600,7 @@ function prune() {
 }
 setInterval(() => { // forget old, quiet sessions
   const t = now();
+  for (const [id, at] of removedSessions) if (t - at > FORGET_AFTER_MS) removedSessions.delete(id);
   for (const s of [...sessions.values()]) {
     if (s.live || t - s.lastSeen < FORGET_AFTER_MS) continue;
     for (const r of [...runs.values()]) if (r.sessionId === s.id) dropRun(r);
@@ -1137,6 +1140,16 @@ const server = http.createServer(async (req, res) => {
       for (const [id, s] of sessions) if (!s.live) sessions.delete(id); else s.telemetry = false;
       for (const [c, n] of clients) send(c, 'snapshot', snapshot(n));
       res.writeHead(200); return res.end('{}');
+    }
+    if (req.method === 'POST' && url.pathname === '/api/sessions/remove') {
+      const id = String(JSON.parse((await readBody(req)).toString('utf8') || '{}').id || '');
+      const s = sessions.get(id);
+      if (!s) { res.writeHead(404, { 'content-type': 'application/json' }); return res.end('{"error":"unknown session"}'); }
+      for (const r of [...runs.values()]) if (r.sessionId === id) dropRun(r);
+      for (const [k, ag] of agents) if (ag.sessionId === id) { if (ag.agentId) byAgentId.delete(ag.agentId); agents.delete(k); }
+      sessions.delete(id); removedSessions.set(id, now());
+      for (const [c, n] of clients) send(c, 'snapshot', snapshot(n));
+      res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"ok":true}');
     }
     if (req.method === 'POST' && url.pathname === '/api/statusline') {
       const buf = await readBody(req);

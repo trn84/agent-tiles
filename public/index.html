@@ -173,7 +173,8 @@
   main.cols .sh .info { min-width: 0; flex-basis: 100%; order: 1; }
   main.cols .sh .sid { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   main.cols > .empty { margin: 60px auto; }
-  .sh .undis, .sh .clrdone { flex: none; }
+  .sh .undis, .sh .clrdone, .sh .rms { flex: none; }
+  .sh .rms:hover { color: var(--err); }
   .sh .clrdone { color: var(--ok); }
   /* Finished subagent: only its final result remains; ✕ removes the tile */
   .th .x { display: none; flex: none; width: 18px; height: 18px; margin: -2px -4px -2px 0; border: 0; border-radius: 4px; background: transparent; color: var(--fg-3); cursor: pointer; place-items: center; font-size: 11px; padding: 0; }
@@ -644,8 +645,10 @@ function render(full, changed) {
     for (const s of sess) {
       keepS.add(s.id);
       const sel = keyed(ss, '.sess', s.id, () => { const e = document.createElement('section'); e.className = 'sess';
-        e.innerHTML = '<div class="sh"><span class="car"></span><span class="abw"></span><span class="pn"></span><span class="pill"></span><span class="sid"></span><span class="info"></span><button class="btn sm ghost clrdone" title="Remove all finished subagent tiles of this session"></button><button class="btn sm ghost undis" title="Show the removed subagent tiles of this session again"></button><button class="btn sm ghost tcl" title="Collapse / expand all tiles of this session">⊟</button></div><div class="sb"><div class="hint"></div><div class="gs"></div></div>';
+        e.innerHTML = '<div class="sh"><span class="car"></span><span class="abw"></span><span class="pn"></span><span class="pill"></span><span class="sid"></span><span class="info"></span><button class="btn sm ghost clrdone" title="Remove all finished subagent tiles of this session"></button><button class="btn sm ghost undis" title="Show the removed subagent tiles of this session again"></button><button class="btn sm ghost tcl" title="Collapse / expand all tiles of this session">⊟</button><button class="btn sm ghost rms" title="Remove this session from the dashboard (it comes back if it sends telemetry)">✕</button></div><div class="sb"><div class="hint"></div><div class="gs"></div></div>';
         e.querySelector('.tcl').addEventListener('click', (ev) => { ev.stopPropagation(); collapseAll(e); });
+        e.querySelector('.rms').addEventListener('click', async (ev) => { ev.stopPropagation();
+          try { await api('/api/sessions/remove', { id: e.dataset.k }); } catch (err) { alert('Could not remove the session: ' + err.message); } });
         e.querySelector('.undis').addEventListener('click', (ev) => { ev.stopPropagation(); dismiss(sessionAgents(e.dataset.k).map((a) => a.key), false); });
         e.querySelector('.clrdone').addEventListener('click', (ev) => { ev.stopPropagation(); dismiss(sessionAgents(e.dataset.k).filter(agentDone).map((a) => a.key), true); });
         e.querySelector('.sh').addEventListener('click', () => toggleSession(e.dataset.k)); return e; });
@@ -693,6 +696,7 @@ function renderSession(el, s, full, changed, keepTiles) {
   const hint = s.hint || (kind === 'claude' && !s.telemetry ? 'No telemetry from this session. It was probably started before setup: quit it and continue with “claude -c” in the same folder.' : '');
   const he = el.querySelector('.hint'); he.textContent = hint; he.style.display = hint ? '' : 'none';
   el.querySelector('.tcl').style.display = closed ? 'none' : '';
+  el.querySelector('.rms').style.display = kind === 'claude' && !s.telemetry ? '' : 'none'; // zombie: listed live, never sent telemetry
   const nDis = ags.filter((a) => S.dismissed.has(a.key)).length; const ud = el.querySelector('.undis');
   const udt = nDis ? `↺ ${nDis} removed` : ''; if (ud.textContent !== udt) ud.textContent = udt; ud.style.display = nDis && !closed ? '' : 'none';
   const nDone = ags.filter((a) => !S.dismissed.has(a.key) && agentDone(a)).length; const cd = el.querySelector('.clrdone');

@@ -14,6 +14,10 @@ A local live dashboard for coding agents: [Claude Code](https://code.claude.com)
 
 ![tessera dashboard: three projects side by side, subagents at work and finishing with their results](docs/dashboard.gif)
 
+The same sessions in the office view, where every project is a floor and every agent sits at a desk:
+
+![tessera office view: subagents come out of the elevator, work at their desks and bring their results to the main agent; on another floor two agents gossip at the coffee machine](docs/office.gif)
+
 > Unofficial community project, not affiliated with or endorsed by Anthropic, OpenAI, Google or the makers of opencode and pi.
 
 ## Features

@@ -185,6 +185,7 @@ const Office = (() => {
           r(-5 + lean, -19, 10, 11, shirt); r(-5 + lean, -19, 2, 11, dk);
           if (pose === 'sittype') { r(5, -17 - (f & 1), 6, 3, dk); r(11, -18 - (f & 1), 2, 2, skin); r(4, -19 + (f & 1), 7, 2, shirt); r(11, -20 + (f & 1), 2, 2, skin); }
           else if (pose === 'sitthink') { r(-9, -23, 3, 7, dk); r(3, -23, 3, 6, dk); }
+          else if (pose === 'sitstretch') { r(-8, -31 - f, 3, 14 + f, dk); r(6, -31 - f, 3, 14 + f, shirt); r(-8, -34 - f, 3, 3, skin); r(6, -34 - f, 3, 3, skin); }
           else { r(4, -16, 4, 3, dk); r(7, -14, 3, 2, skin); }
           head(-4 + lean, -28 + (pose === 'sitthink' ? 1 : 0));
           if (pose === 'sitthink') { r(-8, -25, 3, 2, skin); r(2, -25, 3, 2, skin); }
@@ -215,6 +216,15 @@ const Office = (() => {
       if (kind === 'think') for (let i = 0; i < 3; i++) r(-6 + i * 4, -11 - (f === i ? 2 : 0), 3, 3, f === i ? '#5b8fd6' : '#aab2c2');
       if (kind === 'sub') for (const [x, c] of [[-6, '#6f9bf0'], [1, '#e0824f']]) { r(x + 1, -14, 3, 3, '#eab98f'); r(x, -11, 5, 4, c); }
       if (kind === 'bg') { r(-4, -15, 8, 1, '#5e6675'); r(-4, -7, 8, 1, '#5e6675'); r(-3, -14, 6, 2, '#e3b04b'); r(-1, -12, 2, 3, '#e3b04b'); r(-3, -9, 6, 2, f ? '#e3b04b' : '#f0dba8'); }
+      if (kind === 'talk') { // what people chat about at the coffee machine
+        const k = '#3d4763';
+        if (f === 0) { r(-6, -14, 11, 2, '#aab2c2'); r(-6, -11, 8, 2, '#aab2c2'); r(-6, -8, 10, 2, '#aab2c2'); }
+        if (f === 1) { r(-5, -14, 2, 1, k); r(-6, -13, 1, 6, k); r(-7, -10, 1, 1, k); r(-5, -7, 2, 1, k); r(3, -14, 2, 1, k); r(5, -13, 1, 6, k); r(6, -10, 1, 1, k); r(3, -7, 2, 1, k); r(-2, -9, 1, 1, k); r(1, -9, 1, 1, k); } // { }
+        if (f === 2) { r(-4, -14, 3, 1, '#d9425a'); r(1, -14, 3, 1, '#d9425a'); r(-5, -13, 10, 3, '#d9425a'); r(-4, -10, 8, 1, '#d9425a'); r(-3, -9, 6, 1, '#d9425a'); r(-2, -8, 4, 1, '#d9425a'); r(-1, -7, 2, 1, '#d9425a'); }
+        if (f === 3) { r(-3, -13, 6, 7, '#4f9d5d'); r(-2, -15, 4, 2, k); r(-1, -13, 1, 7, k); for (const y of [-12, -10, -8]) { r(-5, y, 2, 1, k); r(3, y, 2, 1, k); } } // a bug
+        if (f === 4) { r(-4, -11, 7, 5, '#8a5638'); r(3, -10, 2, 1, '#8a5638'); r(4, -9, 1, 2, '#8a5638'); r(3, -7, 1, 1, '#8a5638'); r(-3, -14, 1, 2, '#aab2c2'); r(0, -15, 1, 3, '#aab2c2'); } // coffee
+        if (f === 5) { r(-6, -14, 1, 7, k); r(-3, -14, 1, 7, k); r(-5, -11, 2, 1, k); r(0, -11, 4, 1, k); r(0, -11, 1, 4, k); r(0, -8, 4, 1, k); r(4, -11, 1, 4, k); } // "ha"
+      }
       if (kind === 'err') { r(-4, -14, 2, 2, '#c4261d'); r(-2, -12, 3, 3, '#c4261d'); r(1, -14, 2, 2, '#c4261d'); r(-4, -9, 2, 2, '#c4261d'); r(1, -9, 2, 2, '#c4261d'); }
     }, LINE);
   }
@@ -241,7 +251,7 @@ const Office = (() => {
     for (let i = 0; i < RACKS; i++) prop(rack(), RACK + i, 0, RACK + i + 0.9, [[RACK + i, 0]]);
     prop(printer(), RACK - 1, 0, RACK - 0.1, [[RACK - 1, 0]]);
     for (let i = 0; i < 4; i++) prop(counter(i), 0, 2 + i, 2 + i + 0.9, [[0, 2 + i]]);
-    prop(cooler(), 0.5, 6.6, 7.1, [[0, 6]]);
+    set(0, 6); // water cooler, drawn live because it bubbles
     prop(plant(), 0.5, 0.5, 1, [[0, 0]]); prop(plant(), W - 0.5, 0.5, W, [[W - 1, 0]]); prop(plant(), 0.5, D - 0.5, D, [[0, D - 1]]);
     for (const it of isl) {
       for (const st of seatsOf(it)) { set(st.x, st.y); set(st.x + 1, st.y); set(st.x, st.y + 1, 2); } // 2 = chair: only for whoever sits there
@@ -265,7 +275,8 @@ const Office = (() => {
     switch (ac.goal) {
       case 'aisle': return { tx: s.x - 1, ty: s.y + 1, x: s.x - 0.5, y: s.y + 1.4, dir: 's' }; // next to the desk, nothing in front
       case 'deliver': { const m = seatPos(it, -1); return { tx: m.x + 2, ty: m.y + 1, x: m.x + 2, y: m.y + 1.4, dir: 'w' }; }
-      case 'coffee': { const n = ac.spot, k = Math.max(1, Math.min(6, fl.D - 4)); const x = 1 + Math.floor(n / k) % 2, y = 2 + n % k; return { tx: x, ty: y, x: x + 0.5, y: y + 0.5, dir: n % 2 ? 'e' : 's' }; }
+      case 'coffee': { const x = 1 + Math.floor(ac.spot / 4), y = 2 + ac.spot % 4; return { tx: x, ty: y, x: x + 0.5, y: y + (ac.spot % 2 ? 0.45 : 0.55), dir: 's' }; } // spots 0+1, 2+3 … stand face to face
+      case 'water': return { tx: 1, ty: 6, x: 1.4, y: 6.5, dir: 'w' };
       case 'rack': { const x = RACK + ac.spot % RACKS; return { tx: x, ty: 1, x: x + 0.5, y: 1.4 + Math.floor(ac.spot / RACKS) * 0.4, dir: 'n' }; }
       case 'exit': return { tx: LIFT, ty: 0, x: LIFT + 1, y: 0.7, dir: 'n' };
       default: return { tx: s.x, ty: s.y + 1, x: s.x + 0.85, y: s.y + 1.35, dir: 'n' };
@@ -302,7 +313,7 @@ const Office = (() => {
       let fl = floors.get(p.key);
       if (!fl) {
         if (!live.length) continue;
-        fl = { key: p.key, num: ++floorSeq, islands: new Map(), actors: new Map(), queue: [], teams: 0, spots: new Map(), door: 0, lastSpawn: 0, dirty: true };
+        fl = { key: p.key, num: ++floorSeq, islands: new Map(), actors: new Map(), queue: [], teams: 0, pins: [0, 0], pinAt: [-1e9, -1e9], spots: new Map(), door: 0, lastSpawn: 0, dirty: true };
         floors.set(p.key, fl);
       }
       fl.name = p.name; fl.dot = projDot(p); seen.add(p.key);
@@ -317,9 +328,10 @@ const Office = (() => {
           if (done || (!a.isMain && S.dismissed.has(a.key))) { if (ac) leave(fl, ac, !!done); continue; }
           if (!ac) ac = enter(fl, it, a, kindOf(s));
           if (ac.leaving) { ac.leaving = false; ac.paper = false; if (ac.state === 'here') setGoal(fl, ac, 'seat'); else if (ac.state === 'inside') { ac.state = 'queue'; fl.queue.push(ac); } }
-          update(ac, a, st);
+          update(fl, ac, a, st);
         }
       }
+      countTasks(fl, live, bySess);
     }
     for (const fl of floors.values()) {
       for (const ac of fl.actors.values()) if (!seen.has(ac.key)) leave(fl, ac, false); // session ended or removed
@@ -343,11 +355,11 @@ const Office = (() => {
     }
     const h = hash(a.key);
     const ac = { key: a.key, sid: it.sid, main: !!a.isMain, seat, look: lookOf(a, kind), x: LIFT + 1, y: -0.45, dir: 's', goal: 'seat', path: [], lane: ((h >>> 3) % 5 - 2) * 0.07,
-      off: h % 1000, walk: 0, state: started ? 'queue' : 'here', fresh: !started, arrived: false, errors: a.errors || 0, errUntil: 0, wish: 'seat', wishAt: 0 };
+      off: h % 1000, walk: 0, state: started ? 'queue' : 'here', fresh: !started, arrived: false, errors: a.errors || 0, errUntil: 0, mode: 'work', modeAt: 0, rest: null };
     fl.actors.set(a.key, ac); if (ac.state === 'queue') fl.queue.push(ac);
     return ac;
   }
-  function update(ac, a, st) {
+  function update(fl, ac, a, st) {
     const act = agentActivity(a); ac.act = act;
     if ((a.errors || 0) > ac.errors) ac.errUntil = performance.now() + 5000;
     ac.errors = a.errors || 0;
@@ -357,15 +369,44 @@ const Office = (() => {
       const e = a.feed.findLast((x) => x.t === 'tool');
       if (e && nowSrv() - Math.max(e.ts + (e.ms || 0), 0) < 2500) { ac.scr = SCREEN[TOOL_LABEL[e.name]] || 'term'; ac.pose = 'type'; }
     }
-    const wish = act?.k === 'wait' ? 'aisle' : act?.k === 'bg' ? 'rack' : ac.main && !act && st.cls === 'idle' ? 'coffee' : 'seat';
-    if (wish !== ac.wish) { ac.wish = wish; ac.wishAt = performance.now(); }
+    // work: at the desk · user: needs you · wait: nothing to do itself (subagents, background work, or simply done)
+    const mode = act?.k === 'wait' ? 'user' : !act || act.k === 'sub' || act.k === 'bg' ? 'wait' : 'work';
+    if (mode !== ac.mode) { ac.mode = mode; ac.modeAt = performance.now(); ac.rest = mode === 'wait' ? { what: 'desk', until: ac.modeAt + 4000 + ac.off * 4 } : null; }
     ac.dim = (S.filter !== 'all' || !!S.q) && !(a.isMain && !S.showMain) && !agentVisible(a);
-    if (ac.fresh) setSpot(floors.get(projKey(S.sessions.get(a.sessionId))), ac, wish);
+    if (ac.fresh) { if (mode === 'wait' && !calm.matches) nextRest(fl, ac, performance.now()); setSpot(fl, ac, goalOf(ac)); } // already on a break when the page opens
+  }
+  // Waiting is boring: take a nap at the desk, fetch a coffee or some water, stretch. One after the other, at random.
+  const REST = { desk: ['seat', 5000, 9000], nap: ['seat', 14000, 32000], stretch: ['seat', 2600, 2600], coffee: ['coffee', 15000, 30000], water: ['water', 5000, 8000], rack: ['rack', 7000, 11000] };
+  const CUPS = 8; // places at the coffee machine
+  const mate = (fl, ac) => { const m = fl.actors.get(fl.spots.get('coffee' + (ac.spot ^ 1))); return m && m.goal === 'coffee' && m.arrived && !m.leaving ? m : null; };
+  function nextRest(fl, ac, t) {
+    const last = ac.rest?.what, long = t - ac.modeAt > 5 * 60000;
+    if (ac.act?.k === 'bg' && !ac.rest?.checked) { ac.rest = { what: 'rack', until: 0, checked: true }; return; } // first look after the job it started
+    const cups = [...fl.spots.keys()].filter((k) => k.startsWith('coffee')); const alone = cups.some((k) => !fl.spots.has('coffee' + (k.slice(6) ^ 1)));
+    const odds = { nap: long ? 5 : 3, coffee: cups.length >= CUPS ? 0 : cups.length >= 4 ? 0.7 : alone ? 4 : 2, water: fl.spots.has('water0') ? 0 : 1.5, stretch: 1, desk: 1 }; // someone alone at the machine attracts company
+    delete odds[last];
+    let r = Math.random() * Object.values(odds).reduce((a, b) => a + b, 0), what = 'desk';
+    for (const [k, v] of Object.entries(odds)) { if (r < v) { what = k; break; } r -= v; }
+    ac.rest = { what, until: 0, checked: ac.rest?.checked };
+  }
+  const goalOf = (ac) => (ac.mode === 'user' ? 'aisle' : ac.mode === 'wait' && ac.rest ? REST[ac.rest.what][0] : 'seat');
+  const napping = (ac) => ac.mode === 'wait' && ac.rest?.what === 'nap' && ac.goal === 'seat' && ac.arrived;
+
+  // Kanban board on the wall: the subagents of this floor's sessions, in progress | done
+  function countTasks(fl, live, bySess) {
+    const subs = live.flatMap((s) => bySess.get(s.id) || []).filter((a) => !a.isMain); const done = subs.filter(agentDone), pins = [subs.length - done.length, done.length];
+    if (fl.tasks) pins.forEach((n, i) => { if (n > fl.pins[i]) fl.pinAt[i] = performance.now(); });
+    fl.pins = pins; fl.tasks = { doing: subs.filter((a) => !done.includes(a)).map(agentTitle), done: done.sort((a, b) => b.lastSeen - a.lastSeen).map(agentTitle) };
   }
   function setSpot(fl, ac, goal) {
     for (const [k, v] of fl.spots) if (v === ac.key) fl.spots.delete(k);
     ac.goal = goal;
-    if (goal === 'coffee' || goal === 'rack') { let i = 0; while (fl.spots.has(goal + i)) i++; fl.spots.set(goal + i, ac.key); ac.spot = i; }
+    if (goal === 'seat' || goal === 'aisle' || goal === 'deliver' || goal === 'exit') return;
+    let i = 0; const free = (n) => !fl.spots.has(goal + n);
+    if (goal === 'coffee') { // join someone who stands there alone, else open a new pair
+      const all = [...Array(CUPS).keys()].filter(free); i = all.find((n) => !free(n ^ 1)) ?? all.find((n) => n % 2 === 0) ?? all[0] ?? CUPS - 1;
+    } else if (goal === 'rack') while (!free(i)) i++;
+    fl.spots.set(goal + i, ac.key); ac.spot = i;
   }
   function setGoal(fl, ac, goal) { setSpot(fl, ac, goal); ac.arrivedAt = 0; route(fl, ac); }
   function leave(fl, ac, withResult) {
@@ -379,12 +420,16 @@ const Office = (() => {
 
   // ---------------------------------------------------------- Simulation
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  const HOLD = { coffee: 4000, rack: 2500, aisle: 400, seat: 0 }; // short changes don't make anyone get up
   function step(fl, ac, dt, t) {
     if (ac.state === 'inside') { if (fl.door < 0.05 || t - ac.insideAt > 1600) remove(fl, ac); return; }
-    if (!ac.leaving && ac.wish !== ac.goal && t - ac.wishAt > HOLD[ac.wish]) setGoal(fl, ac, ac.wish);
+    if (!ac.leaving) {
+      if (ac.rest?.until && t > ac.rest.until) nextRest(fl, ac, t);
+      const want = goalOf(ac);
+      if (want !== ac.goal && (ac.mode !== 'user' || t - ac.modeAt > 400)) { setGoal(fl, ac, want); ac.hurry = ac.mode === 'work'; } // break over: back to work, quickly
+      if (ac.arrived && ac.rest && !ac.rest.until) { const [, a, b] = REST[ac.rest.what]; ac.rest.until = t + a + Math.random() * (b - a); }
+    }
     if (!ac.arrived) {
-      let left = SPEED * dt * (ac.leaving ? 1.1 : 1); ac.walk += dt;
+      const pace = ac.leaving ? 1.1 : ac.hurry ? 1.7 : ac.mode === 'wait' ? 0.8 : 1; let left = SPEED * dt * pace; ac.walk += dt * pace;
       while (left > 0 && ac.path.length) {
         const [px, py] = ac.path[0], dx = px - ac.x, dy = py - ac.y, d = Math.hypot(dx, dy);
         if (d > 0.02) ac.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'e' : 'w') : (dy > 0 ? 's' : 'n');
@@ -409,7 +454,8 @@ const Office = (() => {
         fl.queue.length = 0; fl.door = 0;
         for (const ac of [...fl.actors.values()]) {
           if (ac.leaving) { remove(fl, ac); continue; }
-          setSpot(fl, ac, ac.wish); const g = goalPos(fl, ac); Object.assign(ac, { state: 'here', x: g.x, y: g.y, dir: g.dir, path: [], arrived: true });
+          if (calm.matches && ac.mode === 'wait') ac.rest = { what: t - ac.modeAt > 20000 ? 'nap' : 'desk', until: 0 };
+          setSpot(fl, ac, goalOf(ac)); const g = goalPos(fl, ac); Object.assign(ac, { state: 'here', x: g.x, y: g.y, dir: g.dir, path: [], arrived: true });
         }
         continue;
       }
@@ -454,9 +500,7 @@ const Office = (() => {
       onX(g, y + 1.04, y + 1.16, 20, 40, '#ffffff');
     }
     poly(g, [P(-0.25, -0.25, WALL), P(0, 0, WALL), P(0, D, WALL), P(-0.25, D, WALL)], '#fbf6ea'); poly(g, [P(-0.25, -0.25, WALL), P(W, -0.25, WALL), P(W, 0, WALL), P(0, 0, WALL)], '#fbf6ea');
-    // Floor number, elevator frame, pictures
-    onY(g, 1.6, 3.6, 18, 40, '#2f4858'); [...String(fl.num)].forEach((ch, k, arr) => GLYPH[ch].forEach((row, r) => { for (let b = 0; b < 3; b++) if (row & (4 >> b)) {
-      const [x, y] = P(2.6, 0, 37); const u = (b - arr.length * 2 + 0.5 + k * 4) * 3; for (let i = 0; i < 3; i++) g.fillStyle = '#ffd58a', g.fillRect(Math.round(x + u + i), Math.round(y + r * 3 + (u + i) / 2), 1, 3); } }));
+    // Elevator frame, pictures
     onY(g, LIFT - 0.2, LIFT + 2.2, 0, 41, '#6b7284'); onY(g, LIFT - 0.1, LIFT + 2.1, 0, 39, '#a7aebd');
     onY(g, LIFT + 2.45, LIFT + 2.7, 16, 23, '#6b7284');
     if (W > 14) { onY(g, W - 1.9, W - 0.9, 22, 40, '#8a5638'); onY(g, W - 1.8, W - 1, 24, 38, '#f2c94c'); onY(g, W - 1.6, W - 1.2, 27, 34, '#c4694a'); }
@@ -485,43 +529,93 @@ const Office = (() => {
     if (ac.dim) g.globalAlpha = 0.3;
     const seated = ac.arrived && ac.goal === 'seat' && !ac.leaving; let head = 32;
     if (seated) {
-      const p = ac.pose; const s = person(ac.look, 'sit' + p, p === 'type' ? f & 1 : p === 'sleep' ? Math.floor(f / 6) & 1 : 0, 'n');
+      const p = napping(ac) ? 'sleep' : ac.rest?.what === 'stretch' ? 'stretch' : ac.pose; const s = person(ac.look, 'sit' + p, p === 'type' ? f & 1 : p === 'sleep' ? Math.floor(f / 6) & 1 : p === 'stretch' ? Math.floor(f / 3) & 1 : 0, 'n');
       put(g, s, sx, sy); if (p === 'sleep') head = 26;
     } else {
       g.fillStyle = 'rgba(30,25,45,.28)'; g.fillRect(Math.round(sx) - 6, Math.round(sy) - 2, 13, 4); g.fillRect(Math.round(sx) - 4, Math.round(sy) - 3, 9, 6);
-      let pose = 'stand', fr = 0;
+      let pose = 'stand', fr = 0, dir = ac.dir;
       if (!ac.arrived) { pose = ac.paper ? 'carry' : 'walk'; fr = Math.floor(ac.walk * 8) & 3; }
       else if (ac.paper) pose = 'carry';
       else if (ac.goal === 'aisle') { pose = 'hand'; fr = Math.floor(f / 2) & 1; }
-      else if (ac.goal === 'coffee') { pose = 'mug'; fr = f % 28 < 5 ? 1 : 0; }
-      put(g, person(ac.look, pose, fr, ac.dir), sx, sy);
+      else if (ac.goal === 'coffee') { pose = 'mug'; const c = chat(fl, ac, t); if (mate(fl, ac)) dir = ac.spot % 2 ? 'n' : 's'; fr = !c?.speaks && f % 28 < 5 ? 1 : 0; }
+      else if (ac.goal === 'water') { pose = 'mug'; fr = f % 14 < 5 ? 1 : 0; }
+      put(g, person(ac.look, pose, fr, dir), sx, sy - (chat(fl, ac, t)?.speaks && f % 6 === 0 ? 1 : 0));
     }
     g.globalAlpha = 1;
     if (ac.state === 'here' && ac.y > 0) hits.push({ key: ac.key, x: sx, y: sy, h: head, d: ac.x + ac.y });
     return head;
   }
-  function drawMark(g, ac, head, t) { // bubbles above everything else
+  function zzz(g, sx, sy, t) {
+    const x = Math.round(sx + 12), y = Math.round(sy); g.fillStyle = '#ffffff';
+    for (let i = 0; i < 3; i++) { const q = ((t / 1800 + i / 3) % 1), s = 2 + Math.round(q * 3), zx = x + Math.round(q * 8), zy = y - Math.round(q * 16); g.globalAlpha = 1 - q * 0.8; g.fillRect(zx, zy, s, 1); g.fillRect(zx, zy + s - 1, s, 1); for (let k = 1; k < s - 1; k++) g.fillRect(zx + s - 1 - k, zy + k, 1, 1); }
+    g.globalAlpha = 1;
+  }
+  function drawMark(g, fl, ac, head, t) { // bubbles above everything else
     const [sx, sy0] = P(ac.x, ac.y); const sy = sy0 - head; const f = Math.floor((t + ac.off) / 300); const act = ac.act;
     if (ac.dim) return;
     if (t < ac.errUntil) return put(g, bubble('err', 0), sx, sy);
-    if (!act || (!ac.arrived && act.k !== 'wait')) return;
+    const c = chat(fl, ac, t); if (c) { if (c.speaks) put(g, bubble('talk', c.topic), sx, sy); return; }
+    if (napping(ac)) zzz(g, sx, sy, t + ac.off * 3);
+    if (!act || (!ac.arrived && act.k !== 'wait') || (ac.rest && ac.goal !== 'seat' && ac.goal !== 'rack')) return;
     if (act.k === 'wait') put(g, bubble('wait', 0), sx, sy - Math.abs(Math.sin(t / 180)) * 5 - 2);
     else if (act.k === 'think' && ac.pose === 'think') put(g, bubble('think', f % 4), sx - 2, sy);
+    else if (napping(ac)) { /* dreams */ }
     else if (act.k === 'sub') put(g, bubble('sub', 0), sx, sy);
     else if (act.k === 'bg') put(g, bubble('bg', f & 1), sx, sy);
-    else if (act.k === 'sleep') {
-      const x = Math.round(sx + 12), y = Math.round(sy); g.fillStyle = '#ffffff';
-      for (let i = 0; i < 3; i++) { const q = ((t / 1800 + i / 3) % 1), s = 2 + Math.round(q * 3), zx = x + Math.round(q * 8), zy = y - Math.round(q * 16); g.globalAlpha = 1 - q * 0.8; g.fillRect(zx, zy, s, 1); g.fillRect(zx, zy + s - 1, s, 1); for (let k = 1; k < s - 1; k++) g.fillRect(zx + s - 1 - k, zy + k, 1, 1); }
-      g.globalAlpha = 1;
-    }
+    else if (act.k === 'sleep') zzz(g, sx, sy, t);
     if (act.total) { const q = Math.max(0, Math.min(1, (nowSrv() - act.since) / act.total)), x = Math.round(sx) - 9, y = Math.round(sy) - (act.k === 'bg' ? 22 : 1); g.fillStyle = '#262230'; g.fillRect(x, y, 20, 4); g.fillStyle = '#a99bf0'; g.fillRect(x + 1, y + 1, Math.round(18 * q), 2); }
+  }
+  // Two people with a coffee talk in turns, with a pause to drink now and then
+  function chat(fl, ac, t) {
+    if (ac.goal !== 'coffee' || !ac.arrived || ac.leaving) return null;
+    const m = mate(fl, ac); if (!m) return null;
+    const from = Math.max(ac.arrivedAt || 0, m.arrivedAt || 0) + 700, u = (t - from) / 1000; if (u < 0 || u % 16 > 11.4) return null;
+    const turn = Math.floor((u % 16) / 1.9), h = hash(ac.spot >> 1) + Math.floor(u / 16) * 7 + Math.floor(from / 1000);
+    return { speaks: (turn + h) % 2 === (ac.spot & 1), topic: hash('t' + h + turn) % 6 };
+  }
+  // Water cooler: a burst of bubbles every few seconds, and whenever someone fills a cup
+  function drawCooler(g, fl, t) {
+    const [x, y] = P(0.5, 6.6).map(Math.round); const who = fl.actors.get(fl.spots.get('water0')); const c = t % 9000;
+    const on = c < 2200 || (who?.goal === 'water' && who.arrived); const shake = c < 500 ? (Math.floor(t / 70) & 1) : 0;
+    put(g, cooler(), x + shake, y); if (!on) return;
+    for (let i = 0; i < 5; i++) { const q = (t / 800 + i / 5) % 1; g.fillStyle = i % 2 ? '#ffffff' : '#d8f1ff'; g.fillRect(x + shake + [-4, 1, -2, 3, 0][i], y - 14 - Math.round(q * 11), i % 2 ? 2 : 1, i % 2 ? 2 : 1); }
+    for (let i = 0; i < 2; i++) { const q = (t / 1100 + i / 2) % 1, s = 2 + Math.round(q * 2), bx = x - 5 + i * 7 + Math.round(Math.sin(q * 5 + i) * 2), by = y - 32 - Math.round(q * 13); g.globalAlpha = 1 - q; g.fillStyle = '#5fb4e8'; g.fillRect(bx, by - 1, s, s + 2); g.fillRect(bx - 1, by, s + 2, s); g.fillStyle = '#e6f7ff'; g.fillRect(bx, by, s - 1, s - 1); g.globalAlpha = 1; }
+  }
+  function drawSteam(g, fl, t) { // the coffee machine is running
+    const n = [...fl.actors.values()].filter((a) => a.goal === 'coffee' && a.arrived && !a.leaving).length; if (!n) return;
+    const [x, y] = P(0.35, 3.5, 29).map(Math.round);
+    for (let i = 0; i < 3; i++) { const q = (t / 1900 + i / 3) % 1; g.globalAlpha = 0.75 * (1 - q); g.fillStyle = '#ffffff'; const s = 2 + Math.round(q * 2); g.fillRect(x + Math.round(Math.sin(q * 6 + i) * 3), y - Math.round(q * 15), s, s); }
+    g.globalAlpha = 1;
+  }
+  const BOARD = { x: 18, z: 45, w: 54, h: 30 }; // on the wall y = 0, left of the elevator
+  const PIN = [['#ffd84d', '#ffc93c', '#ffe27a'], ['#8edb9b', '#7bcf8a', '#a5e6b0']]; const PINS = 15;
+  const pinPos = (col, i) => [3 + col * 26 + (i % 5) * 5 - (col ? 1 : 0), 12 + Math.floor(i / 5) * 6];
+  function drawBoard(g, fl, t) {
+    const [doing, done] = fl.pins; const moving = [0, 1].map((c) => t - fl.pinAt[c] < 900 && fl.pins[c] > 0 && !calm.matches);
+    const X = BOARD.x, Y = -BOARD.z; const at = (h) => (u, v, w, hh, c) => { h.fillStyle = c; for (let i = 0; i < w; i++) h.fillRect(u + i, v + ((X + u + i) >> 1), 1, hh); };
+    const s = sprite(`kan:${Math.min(99, doing)}:${Math.min(99, done)}:${moving}`, BOARD.w + 2, 70, 0, 0, (h) => {
+      const px = at(h); px(0, 0, BOARD.w, BOARD.h, '#6b4a35'); px(1, 1, BOARD.w - 2, BOARD.h - 2, '#f4f1e8'); px(1, 1, 26, 8, '#f0b429'); px(28, 1, 25, 8, '#57b36a'); px(27, 1, 1, BOARD.h - 2, '#c9c2b0');
+      [doing, done].forEach((n, c) => {
+        const txt = String(Math.min(99, n)), left = (c ? 40 : 14) - txt.length * 2;
+        [...txt].forEach((ch, k) => GLYPH[ch].forEach((row, r) => { for (let b = 0; b < 3; b++) if (row & (4 >> b)) { h.fillStyle = '#2b2230'; h.fillRect(left + k * 4 + b, 2 + r + ((X + left + txt.length * 2) >> 1), 1, 1); } })); // upright: slanted digits this small are unreadable
+        const show = Math.min(PINS, n); for (let i = 0; i < show - (moving[c] ? 1 : 0); i++) { const [u, v] = pinPos(c, i); px(u, v, 4, 4, PIN[c][i % 3]); px(u, v + 3, 4, 1, shade(PIN[c][i % 3], 0.82)); }
+      });
+    });
+    g.drawImage(s.c, X, Y);
+    g.save(); g.translate(X, Y); const px = at(g);
+    [doing, done].forEach((n, c) => { // the newest note flies to its place: from the column on the left, or from above
+      if (!moving[c]) return; const q = 1 - Math.pow(1 - (t - fl.pinAt[c]) / 900, 3), i = Math.min(PINS, n) - 1, [u, v] = pinPos(c, i), [fu, fv] = c ? pinPos(0, Math.min(PINS - 1, doing)) : [u, v - 16];
+      const nu = Math.round(fu + (u - fu) * q), nv = Math.round(fv + (v - fv) * q - Math.sin(q * Math.PI) * 5); px(nu - 1, nv - 1, 6, 6, '#2b2230'); px(nu, nv, 4, 4, q < 0.9 ? '#ffffff' : PIN[c][i % 3]);
+    });
+    g.restore();
   }
   function drawFloor(g, fl, t) {
     if (!fl.back || fl.back.hour !== new Date().getHours()) paintBack(fl);
-    g.drawImage(fl.back.c, -fl.back.ox, -fl.back.oy);
+    g.drawImage(fl.back.c, -fl.back.ox, -fl.back.oy); drawBoard(g, fl, t);
     hits = []; const acts = [...fl.actors.values()].filter((a) => a.state !== 'queue'); const heads = new Map();
     const doors = paintLift(g, fl); for (const a of acts) if (a.y < 0) drawActor(g, fl, a, t); doors();
     const items = fl.props.map((p) => [p.depth, () => { const [x, y] = P(p.x, p.y); put(g, p.s, x, y); }]);
+    items.push([7.1, () => drawCooler(g, fl, t)], [3.95, () => drawSteam(g, fl, t)]);
     for (const it of fl.islands.values()) {
       const by = new Map(acts.filter((a) => a.sid === it.sid).map((a) => [a.seat, a]));
       for (const st of seatsOf(it)) {
@@ -529,7 +623,7 @@ const Office = (() => {
         items.push([d + 1.25, () => {
           const [x, y] = P(st.x, st.y); put(g, desk(boss), x, y);
           const err = ac && t < ac.errUntil; const on = ac && !ac.leaving && (ac.arrived || ac.goal !== 'seat');
-          const mode = !on ? 'off' : err ? 'err' : ac.scr; const f = Math.floor((t + ac?.off || 0) / (mode === 'web' ? 900 : mode === 'sleep' ? 500 : 220)) % 24;
+          const mode = !on ? 'off' : err ? 'err' : napping(ac) ? 'sleep' : ac.scr; const f = Math.floor((t + ac?.off || 0) / (mode === 'web' ? 900 : mode === 'sleep' ? 500 : 220)) % 24;
           const [mx, my] = P(st.x + 0.28, st.y + 0.28, 28); g.drawImage(screen(mode, f).c, Math.round(mx) + 1, Math.round(my) + 1);
           if (err) for (let i = 0; i < 4; i++) { const q = (t / 1400 + i / 4) % 1; g.fillStyle = `rgba(70,66,80,${0.8 - q * 0.7})`; const s = 3 + Math.round(q * 4); g.fillRect(Math.round(mx + 9 + Math.sin(i * 2 + q * 4) * 3), Math.round(my - q * 20), s, s); }
           if (boss && it.done) { const [px, py] = P(st.x + 0.18, st.y + 0.62, 12); for (let i = 0; i < Math.min(10, it.done); i++) poly(g, [[px - 5, py - i], [px, py - 3 - i], [px + 6, py - i], [px, py + 3 - i]], i % 2 ? '#ffffff' : '#c9ced8'); }
@@ -544,7 +638,7 @@ const Office = (() => {
       const [x, y] = P(RACK + i + 0.05, 0.78, 37); const busy = [...fl.spots.keys()].some((k) => k.startsWith('rack'));
       for (let r = 0; r < 6; r++) { const on = hash(`${i}${r}${Math.floor(t / (busy ? 140 : 700) + r * 0.37)}`) & 1; g.fillStyle = on ? '#5fe08a' : '#2f5a40'; g.fillRect(Math.round(x) + 3, Math.round(y) + 5 + r * 5, 1, 1); g.fillStyle = on ? '#4a5266' : '#ffb84d'; g.fillRect(Math.round(x) + 5, Math.round(y) + 6 + r * 5, 1, 1); }
     }
-    for (const [a, h] of heads) drawMark(g, a, h, t);
+    for (const [a, h] of heads) drawMark(g, fl, a, h, t);
   }
 
   function bounds(fl) { return { x0: -fl.D * TW - 4, y0: -WALL - 8, w: (fl.W + fl.D) * TW + 8, h: (fl.W + fl.D) * TH + WALL + SLAB + 12 }; }
@@ -608,13 +702,23 @@ const Office = (() => {
     const fl = floors.get(cur); if (!fl?.block) return null;
     const dpr = window.devicePixelRatio || 1, r = cv.getBoundingClientRect(), v = view(fl);
     const x = ((ev.clientX - r.left) * dpr - v.x) / v.s, y = ((ev.clientY - r.top) * dpr - v.y) / v.s;
-    return hits.filter((h) => Math.abs(x - h.x) <= 9 && y <= h.y + 3 && y >= h.y - h.h - 3).sort((a, b) => b.d - a.d)[0]?.key || null;
+    const z = x / 2 - y, onBoard = x >= BOARD.x && x < BOARD.x + BOARD.w && z <= BOARD.z && z > BOARD.z - BOARD.h;
+    return hits.filter((h) => Math.abs(x - h.x) <= 9 && y <= h.y + 3 && y >= h.y - h.h - 3).sort((a, b) => b.d - a.d)[0]?.key || (onBoard ? KANBAN : null);
+  }
+  const KANBAN = '@kanban';
+  function boardTip(fl) {
+    const part = (name, l) => `<div class="oa"><b>${name}: ${l.length}</b></div>${l.slice(0, 5).map((x) => `<div class="ol">${esc(x.slice(0, 90))}</div>`).join('')}${l.length > 5 ? `<div class="oh">… and ${l.length - 5} more</div>` : ''}`;
+    return `<div class="ot"><b>Subagents of ${esc(fl.name)}</b></div>` + part('In progress', fl.tasks?.doing || []) + part('Done', fl.tasks?.done || []);
   }
   function updateTip(v, dpr) {
+    if (hover === KANBAN) return showTip(boardTip(floors.get(cur)), { x: BOARD.x + BOARD.w / 2, y: 0, h: BOARD.z - 14 }, v, dpr);
     const a = S.agents.get(hover), h = hits.find((x) => x.key === hover); if (!a || !h) { hover = null; tip.hidden = true; return; }
     const act = agentActivity(a); const s = S.sessions.get(a.sessionId);
     const line = act ? act.label + (act.more ? ` +${act.more}` : '') + ' · ' + fmtDur(nowSrv() - act.since) + (act.total ? ' / ' + fmtDur(act.total) : '') : agentDone(a) ? 'finished' : s ? sessStatus(s).label : '';
-    const html = `<div class="ot">${badgeHtml(agentKindOfAgent(a))}<b>${esc(agentTitle(a).slice(0, 120))}</b></div><div class="oa">${esc(line)}</div>${act?.detail ? `<div class="od">${esc(act.detail.slice(0, 160))}</div>` : ''}<div class="oh">Click for the full feed</div>`;
+    const ac = floors.get(cur)?.actors.get(hover); const pause = ac?.rest && !ac.leaving ? { nap: 'taking a nap', coffee: 'having a coffee', water: 'getting some water', stretch: 'stretching', rack: 'looking after the servers' }[ac.rest.what] : null;
+    showTip(`<div class="ot">${badgeHtml(agentKindOfAgent(a))}<b>${esc(agentTitle(a).slice(0, 120))}</b></div><div class="oa">${esc([line, pause].filter(Boolean).join(' · '))}</div>${act?.detail ? `<div class="od">${esc(act.detail.slice(0, 160))}</div>` : ''}<div class="oh">Click for the full feed</div>`, h, v, dpr);
+  }
+  function showTip(html, h, v, dpr) {
     if (tip._h !== html) tip.innerHTML = tip._h = html;
     tip.hidden = false;
     const x = (v.x + h.x * v.s) / dpr, y = (v.y + (h.y - h.h) * v.s) / dpr, w = tip.offsetWidth, hh = tip.offsetHeight;
@@ -629,9 +733,9 @@ const Office = (() => {
         const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y, dpr = window.devicePixelRatio || 1; if (!drag.moved && Math.hypot(dx, dy) < 5) return;
         drag.moved = true; hover = null; tip.hidden = true; cam = { s: drag.v.s, x: drag.v.x + dx * dpr, y: drag.v.y + dy * dpr }; cv.style.cursor = 'grabbing'; return;
       }
-      const k = pick(ev); if (k !== hover) { hover = k; if (!k) tip.hidden = true; } cv.style.cursor = k ? 'pointer' : 'grab';
+      const k = pick(ev); if (k !== hover) { hover = k; if (!k) tip.hidden = true; } cv.style.cursor = k === KANBAN ? 'help' : k ? 'pointer' : 'grab';
     });
-    cv.addEventListener('pointerup', (ev) => { const d = drag; drag = null; if (d && !d.moved) { const k = pick(ev); if (k) openDetail(k); } });
+    cv.addEventListener('pointerup', (ev) => { const d = drag; drag = null; if (d && !d.moved) { const k = pick(ev); if (k && k !== KANBAN) openDetail(k); } });
     cv.addEventListener('pointercancel', () => { drag = null; });
     cv.addEventListener('pointerleave', () => { hover = null; tip.hidden = true; });
     cv.addEventListener('dblclick', () => { cam = null; });

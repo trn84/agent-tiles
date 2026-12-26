@@ -155,6 +155,19 @@ const Office = (() => {
     return { id: `${kind}${a.isMain ? 'M' : ''}${h % 4900}`, skin: SKIN[h % 5], hair: HAIR[(h >>> 4) % 7], style: (h >>> 8) % 4, pants: PANTS[(h >>> 12) % 4],
       shirt: shade(SHIRT[kind] || SHIRT.claude, [1, 0.88, 1.15][(h >>> 16) % 3]), main: !!a.isMain };
   }
+  // First names; a key always gets the same one. If it is taken, an initial tells the two apart ("Mika", "Mika R.")
+  const NAMES = ('Ada Aiko Akin Alma Amir Anouk Arlo Asha Aylin Bela Benno Bjarne Bo Bruno Cleo Cem Chidi Clara Dana Dario Deniz Dilan Edda Eli Elif Emil Enzo Esra Farah Fela Finn Flora Freya Gia Greta Gus '
+    + 'Hana Hugo Ida Ilay Ines Ivo Jara Jin Jona Juna Kaya Kai Kemal Kim Kofi Lale Lars Leo Levi Lina Lou Luca Malik Malu Mara Mateo Mei Milo Mina Mika Moritz Nada Naomi Nico Nils Nora Noor Odin Olga Omar Oona Otto '
+    + 'Pablo Paula Pia Quinn Rafa Ravi Remy Rio Romy Rosa Runa Sami Sana Selin Sven Suri Tara Theo Tilda Timur Toni Uma Umut Vera Vito Wanda Willa Xenia Yara Yuki Yusuf Zara Zeki Zoe').split(' ');
+  const TIE_NAMES = ('Akin Amir Arlo Benno Bjarne Bruno Cem Chidi Dario Emil Enzo Finn Gus Hugo Ivo Kemal Kofi Lars Leo Levi Malik Mateo Milo Moritz Nico Nils Odin Omar Otto '
+    + 'Pablo Rafa Ravi Remy Rio Sami Sven Theo Timur Umut Vito Yusuf Zeki').split(' '); // main agents wear a tie
+  const names = new Map(); // agent key → name; survives floors.clear(), so nobody is renamed when the view is left
+  function nameOf(key, main) {
+    let n = names.get(key); if (n) return n;
+    const h = hash('name' + key), used = new Set(names.values()), list = main ? TIE_NAMES : NAMES, first = list[h % list.length]; n = first;
+    for (let i = 0; used.has(n) && i < 26; i++) n = `${first} ${String.fromCharCode(65 + ((h >>> 9) + i) % 26)}.`;
+    names.set(key, n); return n;
+  }
   // Drawn facing down left (front) or up right (back); the other two directions are mirrored
   function person(look, pose, f, dir) {
     const back = dir === 'n' || dir === 'w', flip = dir === 'e' || dir === 'w';
@@ -313,7 +326,7 @@ const Office = (() => {
       let fl = floors.get(p.key);
       if (!fl) {
         if (!live.length) continue;
-        fl = { key: p.key, num: ++floorSeq, islands: new Map(), actors: new Map(), queue: [], teams: 0, pins: [0, 0], pinAt: [-1e9, -1e9], spots: new Map(), door: 0, lastSpawn: 0, dirty: true };
+        fl = { key: p.key, num: ++floorSeq, islands: new Map(), actors: new Map(), queue: [], teams: 0, pins: [0, 0], pinAt: [-1e9, -1e9], spots: new Map(), talks: [], door: 0, lastSpawn: 0, dirty: true };
         floors.set(p.key, fl);
       }
       fl.name = p.name; fl.dot = projDot(p); seen.add(p.key);
@@ -354,7 +367,7 @@ const Office = (() => {
       while (seat >= it.need * COLS) { it.need++; fl.dirty = true; }
     }
     const h = hash(a.key);
-    const ac = { key: a.key, sid: it.sid, main: !!a.isMain, seat, look: lookOf(a, kind), x: LIFT + 1, y: -0.45, dir: 's', goal: 'seat', path: [], lane: ((h >>> 3) % 5 - 2) * 0.07,
+    const ac = { key: a.key, name: nameOf(a.key, a.isMain), kind, sid: it.sid, main: !!a.isMain, seat, look: lookOf(a, kind), x: LIFT + 1, y: -0.45, dir: 's', goal: 'seat', path: [], lane: ((h >>> 3) % 5 - 2) * 0.07,
       off: h % 1000, walk: 0, state: started ? 'queue' : 'here', fresh: !started, arrived: false, errors: a.errors || 0, errUntil: 0, mode: 'work', modeAt: 0, rest: null };
     fl.actors.set(a.key, ac); if (ac.state === 'queue') fl.queue.push(ac);
     return ac;
@@ -372,31 +385,38 @@ const Office = (() => {
     // work: at the desk · user: needs you · wait: nothing to do itself (subagents, background work, or simply done)
     const mode = act?.k === 'wait' ? 'user' : !act || act.k === 'sub' || act.k === 'bg' ? 'wait' : 'work';
     if (mode !== ac.mode) { ac.mode = mode; ac.modeAt = performance.now(); ac.rest = mode === 'wait' ? { what: 'desk', until: ac.modeAt + 4000 + ac.off * 4 } : null; }
+    if (mode === 'work') { // a long thought: get up now and then. The next tool call ends the break
+      if (act.k !== 'think' || ac.pose !== 'think') ac.rest = null;
+      else if (!ac.rest) ac.rest = { what: 'desk', until: performance.now() + 5000 + Math.random() * 8000 };
+    }
     ac.dim = (S.filter !== 'all' || !!S.q) && !(a.isMain && !S.showMain) && !agentVisible(a);
     if (ac.fresh) { if (mode === 'wait' && !calm.matches) nextRest(fl, ac, performance.now()); setSpot(fl, ac, goalOf(ac)); } // already on a break when the page opens
   }
   // Waiting is boring: take a nap at the desk, fetch a coffee or some water, stretch. One after the other, at random.
-  const REST = { desk: ['seat', 5000, 9000], nap: ['seat', 14000, 32000], stretch: ['seat', 2600, 2600], coffee: ['coffee', 15000, 30000], water: ['water', 5000, 8000], rack: ['rack', 7000, 11000] };
+  const REST = { desk: ['seat', 5000, 9000], nap: ['seat', 14000, 32000], stretch: ['seat', 2600, 2600], focus: ['seat', 15000, 35000], coffee: ['coffee', 15000, 30000], water: ['water', 5000, 8000], rack: ['rack', 7000, 11000] };
   const CUPS = 8; // places at the coffee machine
   const mate = (fl, ac) => { const m = fl.actors.get(fl.spots.get('coffee' + (ac.spot ^ 1))); return m && m.goal === 'coffee' && m.arrived && !m.leaving ? m : null; };
   function nextRest(fl, ac, t) {
+    const thinks = ac.mode === 'work'; if (thinks && ac.rest.what !== 'desk' && ac.rest.what !== 'focus') { ac.rest = { what: 'focus', until: 0 }; return; } // back to the desk for a while
     const last = ac.rest?.what, long = t - ac.modeAt > 5 * 60000;
     if (ac.act?.k === 'bg' && !ac.rest?.checked) { ac.rest = { what: 'rack', until: 0, checked: true }; return; } // first look after the job it started
     const cups = [...fl.spots.keys()].filter((k) => k.startsWith('coffee')); const alone = cups.some((k) => !fl.spots.has('coffee' + (k.slice(6) ^ 1)));
     const odds = { nap: long ? 5 : 3, coffee: cups.length >= CUPS ? 0 : cups.length >= 4 ? 0.7 : alone ? 4 : 2, water: fl.spots.has('water0') ? 0 : 1.5, stretch: 1, desk: 1 }; // someone alone at the machine attracts company
+    if (thinks) { odds.nap = 0; odds.water /= 2; odds.focus = 1; }
     delete odds[last];
     let r = Math.random() * Object.values(odds).reduce((a, b) => a + b, 0), what = 'desk';
     for (const [k, v] of Object.entries(odds)) { if (r < v) { what = k; break; } r -= v; }
     ac.rest = { what, until: 0, checked: ac.rest?.checked };
   }
-  const goalOf = (ac) => (ac.mode === 'user' ? 'aisle' : ac.mode === 'wait' && ac.rest ? REST[ac.rest.what][0] : 'seat');
+  const goalOf = (ac) => (ac.mode === 'user' ? 'aisle' : ac.rest ? REST[ac.rest.what][0] : 'seat');
   const napping = (ac) => ac.mode === 'wait' && ac.rest?.what === 'nap' && ac.goal === 'seat' && ac.arrived;
 
   // Kanban board on the wall: the subagents of this floor's sessions, in progress | done
+  const task = (a) => (names.has(a.key) ? names.get(a.key) + ': ' : '') + agentTitle(a);
   function countTasks(fl, live, bySess) {
     const subs = live.flatMap((s) => bySess.get(s.id) || []).filter((a) => !a.isMain); const done = subs.filter(agentDone), pins = [subs.length - done.length, done.length];
     if (fl.tasks) pins.forEach((n, i) => { if (n > fl.pins[i]) fl.pinAt[i] = performance.now(); });
-    fl.pins = pins; fl.tasks = { doing: subs.filter((a) => !done.includes(a)).map(agentTitle), done: done.sort((a, b) => b.lastSeen - a.lastSeen).map(agentTitle) };
+    fl.pins = pins; fl.tasks = { doing: subs.filter((a) => !done.includes(a)).map(task), done: done.sort((a, b) => b.lastSeen - a.lastSeen).map(task) };
   }
   function setSpot(fl, ac, goal) {
     for (const [k, v] of fl.spots) if (v === ac.key) fl.spots.delete(k);
@@ -425,7 +445,7 @@ const Office = (() => {
     if (!ac.leaving) {
       if (ac.rest?.until && t > ac.rest.until) nextRest(fl, ac, t);
       const want = goalOf(ac);
-      if (want !== ac.goal && (ac.mode !== 'user' || t - ac.modeAt > 400)) { setGoal(fl, ac, want); ac.hurry = ac.mode === 'work'; } // break over: back to work, quickly
+      if (want !== ac.goal && (ac.mode !== 'user' || t - ac.modeAt > 400)) { setGoal(fl, ac, want); ac.hurry = ac.mode === 'work' && !ac.rest; } // break over: back to work, quickly
       if (ac.arrived && ac.rest && !ac.rest.until) { const [, a, b] = REST[ac.rest.what]; ac.rest.until = t + a + Math.random() * (b - a); }
     }
     if (!ac.arrived) {
@@ -435,7 +455,7 @@ const Office = (() => {
         if (d > 0.02) ac.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'e' : 'w') : (dy > 0 ? 's' : 'n');
         if (d <= left) { ac.x = px; ac.y = py; left -= d; ac.path.shift(); } else { ac.x += dx / d * left; ac.y += dy / d * left; left = 0; }
       }
-      if (!ac.path.length) { ac.arrived = true; ac.arrivedAt = t; if (!ac.boarding) ac.dir = goalPos(fl, ac).dir; }
+      if (!ac.path.length) { ac.arrived = true; ac.arrivedAt = t; if (!ac.boarding) ac.dir = goalPos(fl, ac).dir; const m = ac.goal === 'coffee' && mate(fl, ac); if (m && m.rest?.until) m.rest.until = Math.max(m.rest.until, t + 13000); } // company: stay for a chat
       return;
     }
     if (!ac.leaving) return;
@@ -523,7 +543,7 @@ const Office = (() => {
   }
 
   // ---------------------------------------------------------- Scene
-  let el, cv, ctx, tip, liftEl, low, lg, cur = null, slide = null, cam = null, hits = [], hover = null, raf = 0, lastT = 0, drag = null;
+  let el, cv, ctx, tip, liftEl, low, lg, cur = null, slide = null, cam = null, hits = [], hover = null, raf = 0, lastT = 0, drag = null, says = [];
   function drawActor(g, fl, ac, t) {
     const [sx, sy] = P(ac.x, ac.y); const f = Math.floor((t + ac.off) / 160);
     if (ac.dim) g.globalAlpha = 0.3;
@@ -542,7 +562,7 @@ const Office = (() => {
       put(g, person(ac.look, pose, fr, dir), sx, sy - (chat(fl, ac, t)?.speaks && f % 6 === 0 ? 1 : 0));
     }
     g.globalAlpha = 1;
-    if (ac.state === 'here' && ac.y > 0) hits.push({ key: ac.key, x: sx, y: sy, h: head, d: ac.x + ac.y });
+    if (ac.state === 'here' && ac.y > 0) hits.push({ key: ac.key, name: ac.name, dim: ac.dim, seated, x: sx, y: sy, h: head, d: ac.x + ac.y });
     return head;
   }
   function zzz(g, sx, sy, t) {
@@ -554,8 +574,9 @@ const Office = (() => {
     const [sx, sy0] = P(ac.x, ac.y); const sy = sy0 - head; const f = Math.floor((t + ac.off) / 300); const act = ac.act;
     if (ac.dim) return;
     if (t < ac.errUntil) return put(g, bubble('err', 0), sx, sy);
-    const c = chat(fl, ac, t); if (c) { if (c.speaks) put(g, bubble('talk', c.topic), sx, sy); return; }
+    const c = chat(fl, ac, t); if (c) { if (c.speaks) { if (c.text) says.push({ x: sx, y: sy, text: c.text }); else put(g, bubble('talk', c.topic), sx, sy); } return; }
     if (napping(ac)) zzz(g, sx, sy, t + ac.off * 3);
+    if (act?.k === 'think' && ac.arrived && ac.goal === 'coffee' && !mate(fl, ac)) return put(g, bubble('think', f % 4), sx - 2, sy); // still on it
     if (!act || (!ac.arrived && act.k !== 'wait') || (ac.rest && ac.goal !== 'seat' && ac.goal !== 'rack')) return;
     if (act.k === 'wait') put(g, bubble('wait', 0), sx, sy - Math.abs(Math.sin(t / 180)) * 5 - 2);
     else if (act.k === 'think' && ac.pose === 'think') put(g, bubble('think', f % 4), sx - 2, sy);
@@ -570,8 +591,42 @@ const Office = (() => {
     if (ac.goal !== 'coffee' || !ac.arrived || ac.leaving) return null;
     const m = mate(fl, ac); if (!m) return null;
     const from = Math.max(ac.arrivedAt || 0, m.arrivedAt || 0) + 700, u = (t - from) / 1000; if (u < 0 || u % 16 > 11.4) return null;
-    const turn = Math.floor((u % 16) / 1.9), h = hash(ac.spot >> 1) + Math.floor(u / 16) * 7 + Math.floor(from / 1000);
-    return { speaks: (turn + h) % 2 === (ac.spot & 1), topic: hash('t' + h + turn) % 6 };
+    const round = Math.floor(u / 16), h = hash(ac.spot >> 1) + round * 7 + Math.floor(from / 1000), pair = ac.spot >> 1, id = from + ':' + round;
+    if (fl.talks[pair]?.id !== id) fl.talks[pair] = { id, lines: round % 4 === 3 ? null : gossip(fl, ac, m) }; // now and then something else than gossip
+    const { lines } = fl.talks[pair]; const turn = Math.floor((u % 16) / (lines ? 2.86 : 1.9)), speaks = (turn + h) % 2 === (ac.spot & 1);
+    return lines ? { speaks, text: lines[turn] } : { speaks, topic: hash('t' + h + turn) % 6 };
+  }
+  // Two people at the machine talk about a third one: line, answer, line, answer. The numbers are real, the rest is slander.
+  function gossip(fl, me, other) {
+    const about = (f) => [...f.actors.values()].filter((x) => x !== me && x !== other && x.state === 'here' && !x.leaving && x.goal !== 'coffee' && S.agents.has(x.key));
+    let on = fl, l = about(fl); if (!l.length) for (const f of floors.values()) if (f !== fl && about(f).length) { on = f; l = about(f); break; }
+    if (!l.length) return null; // nobody else in the house
+    if (l.length > 1) l = l.filter((x) => x.key !== fl.victim);
+    const x = l[Math.floor(Math.random() * l.length)]; fl.victim = x.key;
+    const take = (list) => list.splice(Math.floor(Math.random() * list.length), 1)[0];
+    const facts = dirt(x, S.agents.get(x.key), me), slander = SLANDER.map((p) => p.map((q) => q.replace('%', x.name)));
+    const [a, b] = take(facts.length ? facts : slander), [c, d] = take(facts.length && Math.random() < 0.5 ? facts : slander);
+    return [on === fl ? a : a.replace(x.name, `${x.name} on floor ${on.num}`), b, c, d];
+  }
+  const SLANDER = [['Have you seen %’s code?', 'I had to look away'], ['% never refills the coffee', 'Never. Not once.'], ['% doesn’t read the docs', 'It shows'], ['% said “quick fix” again', 'So, until Friday then'],
+    ['% force-pushes, I heard', 'To main?!'], ['% leaves a TODO and walks off', 'There are hundreds of them'], ['% names variables “data2”', 'I’ve seen “final_final”'], ['% agrees with everyone', '“You’re absolutely right!”'],
+    ['% skips the failing tests', 'Green is green, right?'], ['% said it’s “production-ready”', 'Oh no'], ['% took the last cookie', 'I knew it!'], ['Don’t tell %, but …', 'My lips are sealed']];
+  function dirt(x, a, me) {
+    const n = x.name, k = x.act?.k, t = x.act ? nowSrv() - x.act.since : 0, out = []; const add = (c, ...p) => { if (c) out.push(p); };
+    add(a.errors > 0, `${n} already made ${a.errors} error${a.errors > 1 ? 's' : ''}`, 'And blames the tests');
+    add(!a.errors && a.tools >= 20, `${n}: ${a.tools} tool calls, no errors`, 'Show-off');
+    add(a.cost >= 1, `${n} has burned ${fmtCost(a.cost)}`, 'On what, exactly?');
+    add(a.tokOut >= 20000, `${n} wrote ${fmtTok(a.tokOut)} tokens`, 'Never gets to the point');
+    add(x.kind !== me.kind, `${n} is one of those ${agentName(x.kind)} folks`, 'That explains a lot');
+    add(k === 'wait', `${n} is asking the human again`, 'Can’t decide anything alone');
+    add(k === 'sleep', `${n} calls “sleep” a strategy`, 'I want that job');
+    add(napping(x), `${n} is asleep at the desk`, 'We saw nothing');
+    add(k === 'sub', `${n} lets the subagents do it all`, 'Management material');
+    add(k === 'think' && t > 60000, `${n} has been thinking for ${fmtDur(t)}`, 'Must hurt by now');
+    add(k === 'tool' && t > 60000, `${n}: “${x.act?.label}” for ${fmtDur(t)}`, 'Has anyone tried Ctrl+C?');
+    add(k === 'tool' && x.scr === 'web', `${n} is “researching” on the web`, 'Cat videos, surely');
+    add(k === 'tool' && x.scr === 'code', `${n} is changing files again`, 'Quick, make a backup');
+    return out;
   }
   // Water cooler: a burst of bubbles every few seconds, and whenever someone fills a cup
   function drawCooler(g, fl, t) {
@@ -638,7 +693,7 @@ const Office = (() => {
       const [x, y] = P(RACK + i + 0.05, 0.78, 37); const busy = [...fl.spots.keys()].some((k) => k.startsWith('rack'));
       for (let r = 0; r < 6; r++) { const on = hash(`${i}${r}${Math.floor(t / (busy ? 140 : 700) + r * 0.37)}`) & 1; g.fillStyle = on ? '#5fe08a' : '#2f5a40'; g.fillRect(Math.round(x) + 3, Math.round(y) + 5 + r * 5, 1, 1); g.fillStyle = on ? '#4a5266' : '#ffb84d'; g.fillRect(Math.round(x) + 5, Math.round(y) + 6 + r * 5, 1, 1); }
     }
-    for (const [a, h] of heads) drawMark(g, fl, a, h, t);
+    says = []; for (const [a, h] of heads) drawMark(g, fl, a, h, t);
   }
 
   function bounds(fl) { return { x0: -fl.D * TW - 4, y0: -WALL - 8, w: (fl.W + fl.D) * TW + 8, h: (fl.W + fl.D) * TH + WALL + SLAB + 12 }; }
@@ -669,8 +724,17 @@ const Office = (() => {
     if (hover) updateTip(v, dpr);
   }
   function drawLabels(fl, v, dpr, dy) { // session names, in screen resolution so they stay readable
+    ctx.textBaseline = 'middle';
+    if (v.s / dpr >= 1.5) { // smaller than that the names would cover the people: then only the tooltip has them
+      ctx.font = `600 ${10 * dpr}px system-ui, sans-serif`; const h = 13 * dpr; // seated: on the chair, below it is the monitor of the next row
+      for (const p of hits) {
+        const w = ctx.measureText(p.name).width + 8 * dpr, x = v.x + p.x * v.s - w / 2, y = v.y + (p.y + (p.seated ? -4 : 4)) * v.s + dy; ctx.globalAlpha = p.dim ? 0.3 : 1;
+        ctx.fillStyle = 'rgba(24,22,34,.66)'; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); ctx.fillStyle = '#f2f3f6'; ctx.fillText(p.name, Math.round(x + 4 * dpr), Math.round(y + h / 2 + 0.5 * dpr));
+      }
+      ctx.globalAlpha = 1;
+    }
     const css = getComputedStyle(document.documentElement); const col = { busy: css.getPropertyValue('--ok'), wait: css.getPropertyValue('--warn') };
-    ctx.font = `600 ${11.5 * dpr}px system-ui, sans-serif`; ctx.textBaseline = 'middle';
+    ctx.font = `600 ${11.5 * dpr}px system-ui, sans-serif`;
     for (const it of fl.islands.values()) {
       const [px, py] = P(it.x + ISL_W + 0.4, it.y + 1.2); // right edge of the rug
       const text = it.label.length > 34 ? it.label.slice(0, 33) + '…' : it.label; const w = ctx.measureText(text).width + 27 * dpr, h = 20 * dpr;
@@ -678,6 +742,14 @@ const Office = (() => {
       ctx.fillStyle = 'rgba(24,22,34,.86)'; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), h);
       ctx.fillStyle = col[it.st] || '#8b93a3'; ctx.fillRect(Math.round(x + 7 * dpr), Math.round(y + 7 * dpr), 6 * dpr, 6 * dpr);
       ctx.fillStyle = '#f2f3f6'; ctx.fillText(text, Math.round(x + 19 * dpr), Math.round(y + h / 2 + 0.5 * dpr));
+    }
+    ctx.font = `600 ${12 * dpr}px system-ui, sans-serif`;
+    for (const q of says) { // what is said at the coffee machine: a speech bubble like the small ones, with readable text
+      const u = Math.max(1, Math.round(v.s / 2)), w = Math.round(ctx.measureText(q.text).width + 18 * dpr), h = Math.round(22 * dpr), tx = Math.round(v.x + q.x * v.s), ty = Math.round(v.y + (q.y - 2) * v.s + dy);
+      const x = Math.max(4, Math.min(cv.width - w - 4, tx - Math.round(w / 2))), y = ty - h - 4 * u; const r = (c, i) => { ctx.fillStyle = c; ctx.fillRect(x + i, y - u + i, w - 2 * i, h + 2 * u - 2 * i); ctx.fillRect(x - u + i, y + i, w + 2 * u - 2 * i, h - 2 * i); };
+      r('#262230', 0); ctx.fillRect(tx - 3 * u, y + h, 6 * u, 2 * u); ctx.fillRect(tx - 2 * u, y + h + 2 * u, 4 * u, 2 * u);
+      r('#ffffff', u); ctx.fillRect(tx - 2 * u, y + h - u, 4 * u, 3 * u); ctx.fillRect(tx - u, y + h + 2 * u, 2 * u, u);
+      ctx.fillStyle = '#262230'; ctx.fillText(q.text, x + 9 * dpr, Math.round(y + h / 2 + 0.5 * dpr));
     }
   }
 
@@ -716,7 +788,7 @@ const Office = (() => {
     const act = agentActivity(a); const s = S.sessions.get(a.sessionId);
     const line = act ? act.label + (act.more ? ` +${act.more}` : '') + ' · ' + fmtDur(nowSrv() - act.since) + (act.total ? ' / ' + fmtDur(act.total) : '') : agentDone(a) ? 'finished' : s ? sessStatus(s).label : '';
     const ac = floors.get(cur)?.actors.get(hover); const pause = ac?.rest && !ac.leaving ? { nap: 'taking a nap', coffee: 'having a coffee', water: 'getting some water', stretch: 'stretching', rack: 'looking after the servers' }[ac.rest.what] : null;
-    showTip(`<div class="ot">${badgeHtml(agentKindOfAgent(a))}<b>${esc(agentTitle(a).slice(0, 120))}</b></div><div class="oa">${esc([line, pause].filter(Boolean).join(' · '))}</div>${act?.detail ? `<div class="od">${esc(act.detail.slice(0, 160))}</div>` : ''}<div class="oh">Click for the full feed</div>`, h, v, dpr);
+    showTip(`<div class="ot">${badgeHtml(agentKindOfAgent(a))}<b>${esc(nameOf(a.key, a.isMain))}</b></div><div>${esc(agentTitle(a).slice(0, 120))}</div><div class="oa">${esc([line, pause].filter(Boolean).join(' · '))}</div>${act?.detail ? `<div class="od">${esc(act.detail.slice(0, 160))}</div>` : ''}<div class="oh">Click for the full feed</div>`, h, v, dpr);
   }
   function showTip(html, h, v, dpr) {
     if (tip._h !== html) tip.innerHTML = tip._h = html;
@@ -756,6 +828,6 @@ const Office = (() => {
     sync() { if (!el) init(); if (S.proj !== '*' && S.proj !== cur && floors.has(S.proj)) { cur = S.proj; cam = null; } sync(); if (!raf) { lastT = 0; raf = requestAnimationFrame(frame); } },
     // Left the view: forget the people, so nobody walks in from a stale state later
     stop() { if (raf) cancelAnimationFrame(raf); raf = 0; floors.clear(); floorSeq = 0; started = false; cur = null; cam = null; hover = null; if (tip) tip.hidden = true; },
-    floors, // for tests and debugging
+    floors, nameOf, gossip, // for tests and debugging
   };
 })();

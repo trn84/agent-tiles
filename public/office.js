@@ -382,8 +382,8 @@ const Office = (() => {
       const e = a.feed.findLast((x) => x.t === 'tool');
       if (e && nowSrv() - Math.max(e.ts + (e.ms || 0), 0) < 2500) { ac.scr = SCREEN[TOOL_LABEL[e.name]] || 'term'; ac.pose = 'type'; }
     }
-    // work: at the desk · user: needs you · wait: nothing to do itself (subagents, background work, or simply done)
-    const mode = act?.k === 'wait' ? 'user' : !act || act.k === 'sub' || act.k === 'bg' ? 'wait' : 'work';
+    // work: at the desk · user: needs you · wait: nothing to do itself (subagents, background work, a sleep, or simply done)
+    const mode = act?.k === 'wait' ? 'user' : !act || act.k === 'sub' || act.k === 'bg' || act.k === 'sleep' ? 'wait' : 'work';
     if (mode !== ac.mode) { ac.mode = mode; ac.modeAt = performance.now(); ac.rest = mode === 'wait' ? { what: 'desk', until: ac.modeAt + 4000 + ac.off * 4 } : null; }
     if (mode === 'work') { // a long thought: get up now and then. The next tool call ends the break
       if (act.k !== 'think' || ac.pose !== 'think') ac.rest = null;
@@ -398,11 +398,13 @@ const Office = (() => {
   const mate = (fl, ac) => { const m = fl.actors.get(fl.spots.get('coffee' + (ac.spot ^ 1))); return m && m.goal === 'coffee' && m.arrived && !m.leaving ? m : null; };
   function nextRest(fl, ac, t) {
     const thinks = ac.mode === 'work'; if (thinks && ac.rest.what !== 'desk' && ac.rest.what !== 'focus') { ac.rest = { what: 'focus', until: 0 }; return; } // back to the desk for a while
+    const left = ac.act?.total ? ac.act.since + ac.act.total - nowSrv() : 0; if (left > 0 && left < 15000) { ac.rest = { what: 'desk', until: 0, checked: ac.rest?.checked }; return; } // not worth getting up any more
     const last = ac.rest?.what, long = t - ac.modeAt > 5 * 60000;
     if (ac.act?.k === 'bg' && !ac.rest?.checked) { ac.rest = { what: 'rack', until: 0, checked: true }; return; } // first look after the job it started
     const cups = [...fl.spots.keys()].filter((k) => k.startsWith('coffee')); const alone = cups.some((k) => !fl.spots.has('coffee' + (k.slice(6) ^ 1)));
     const odds = { nap: long ? 5 : 3, coffee: cups.length >= CUPS ? 0 : cups.length >= 4 ? 0.7 : alone ? 4 : 2, water: fl.spots.has('water0') ? 0 : 1.5, stretch: 1, desk: 1 }; // someone alone at the machine attracts company
     if (thinks) { odds.nap = 0; odds.water /= 2; odds.focus = 1; }
+    if (ac.act?.k === 'sleep') { odds.nap = 6; odds.desk = 4; odds.coffee *= 0.75; odds.water = odds.water && 1; odds.stretch = 0.5; } // mostly it does sleep
     delete odds[last];
     let r = Math.random() * Object.values(odds).reduce((a, b) => a + b, 0), what = 'desk';
     for (const [k, v] of Object.entries(odds)) { if (r < v) { what = k; break; } r -= v; }
@@ -577,14 +579,16 @@ const Office = (() => {
     const c = chat(fl, ac, t); if (c) { if (c.speaks) { if (c.text) says.push({ x: sx, y: sy, text: c.text }); else put(g, bubble('talk', c.topic), sx, sy); } return; }
     if (napping(ac)) zzz(g, sx, sy, t + ac.off * 3);
     if (act?.k === 'think' && ac.arrived && ac.goal === 'coffee' && !mate(fl, ac)) return put(g, bubble('think', f % 4), sx - 2, sy); // still on it
+    const bar = (y) => { const q = Math.max(0, Math.min(1, (nowSrv() - act.since) / act.total)), x = Math.round(sx) - 9; g.fillStyle = '#262230'; g.fillRect(x, y, 20, 4); g.fillStyle = '#a99bf0'; g.fillRect(x + 1, y + 1, Math.round(18 * q), 2); };
+    if (act?.total && ac.rest && ac.goal !== 'seat' && ac.goal !== 'rack') return bar(Math.round(sy) - 5); // on a break: the time left goes along
     if (!act || (!ac.arrived && act.k !== 'wait') || (ac.rest && ac.goal !== 'seat' && ac.goal !== 'rack')) return;
     if (act.k === 'wait') put(g, bubble('wait', 0), sx, sy - Math.abs(Math.sin(t / 180)) * 5 - 2);
     else if (act.k === 'think' && ac.pose === 'think') put(g, bubble('think', f % 4), sx - 2, sy);
     else if (napping(ac)) { /* dreams */ }
     else if (act.k === 'sub') put(g, bubble('sub', 0), sx, sy);
     else if (act.k === 'bg') put(g, bubble('bg', f & 1), sx, sy);
-    else if (act.k === 'sleep') zzz(g, sx, sy, t);
-    if (act.total) { const q = Math.max(0, Math.min(1, (nowSrv() - act.since) / act.total)), x = Math.round(sx) - 9, y = Math.round(sy) - (act.k === 'bg' ? 22 : 1); g.fillStyle = '#262230'; g.fillRect(x, y, 20, 4); g.fillStyle = '#a99bf0'; g.fillRect(x + 1, y + 1, Math.round(18 * q), 2); }
+    else if (act.k === 'sleep' && ac.rest?.what !== 'stretch') zzz(g, sx, sy, t);
+    if (act.total) bar(Math.round(sy) - (act.k === 'bg' ? 22 : 1));
   }
   // Two people with a coffee talk in turns, with a pause to drink now and then
   function chat(fl, ac, t) {

@@ -387,13 +387,13 @@ const Office = (() => {
     if (mode !== ac.mode) { ac.mode = mode; ac.modeAt = performance.now(); ac.rest = mode === 'wait' ? { what: 'desk', until: ac.modeAt + 4000 + ac.off * 4 } : null; }
     if (mode === 'work') { // a long thought: get up now and then. The next tool call ends the break
       if (act.k !== 'think' || ac.pose !== 'think') ac.rest = null;
-      else if (!ac.rest) ac.rest = { what: 'desk', until: performance.now() + 5000 + Math.random() * 8000 };
+      else if (!ac.rest) ac.rest = { what: 'desk', until: performance.now() + 3000 + Math.random() * 3000 };
     }
     ac.dim = (S.filter !== 'all' || !!S.q) && !(a.isMain && !S.showMain) && !agentVisible(a);
     if (ac.fresh) { if (mode === 'wait' && !calm.matches) nextRest(fl, ac, performance.now()); setSpot(fl, ac, goalOf(ac)); } // already on a break when the page opens
   }
   // Waiting is boring: take a nap at the desk, fetch a coffee or some water, stretch. One after the other, at random.
-  const REST = { desk: ['seat', 5000, 9000], nap: ['seat', 14000, 32000], stretch: ['seat', 2600, 2600], focus: ['seat', 15000, 35000], coffee: ['coffee', 15000, 30000], water: ['water', 5000, 8000], rack: ['rack', 7000, 11000] };
+  const REST = { desk: ['seat', 5000, 9000], nap: ['seat', 14000, 32000], stretch: ['seat', 2600, 2600], focus: ['seat', 12000, 25000], coffee: ['coffee', 15000, 30000], water: ['water', 5000, 8000], rack: ['rack', 7000, 11000] };
   const CUPS = 8; // places at the coffee machine
   const mate = (fl, ac) => { const m = fl.actors.get(fl.spots.get('coffee' + (ac.spot ^ 1))); return m && m.goal === 'coffee' && m.arrived && !m.leaving ? m : null; };
   function nextRest(fl, ac, t) {
@@ -403,7 +403,7 @@ const Office = (() => {
     if (ac.act?.k === 'bg' && !ac.rest?.checked) { ac.rest = { what: 'rack', until: 0, checked: true }; return; } // first look after the job it started
     const cups = [...fl.spots.keys()].filter((k) => k.startsWith('coffee')); const alone = cups.some((k) => !fl.spots.has('coffee' + (k.slice(6) ^ 1)));
     const odds = { nap: long ? 5 : 3, coffee: cups.length >= CUPS ? 0 : cups.length >= 4 ? 0.7 : alone ? 4 : 2, water: fl.spots.has('water0') ? 0 : 1.5, stretch: 1, desk: 1 }; // someone alone at the machine attracts company
-    if (thinks) { odds.nap = 0; odds.water /= 2; odds.focus = 1; }
+    if (thinks) Object.assign(odds, { nap: 0, desk: 0, stretch: 0.5, focus: 0.7, coffee: cups.length >= CUPS ? 0 : cups.length >= 4 ? 3 : alone ? 8 : 5 }); // thoughts are short: most of the time it goes right away
     if (ac.act?.k === 'sleep') { odds.nap = 6; odds.desk = 4; odds.coffee *= 0.75; odds.water = odds.water && 1; odds.stretch = 0.5; } // mostly it does sleep
     delete odds[last];
     let r = Math.random() * Object.values(odds).reduce((a, b) => a + b, 0), what = 'desk';

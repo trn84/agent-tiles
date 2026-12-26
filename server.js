@@ -1117,6 +1117,7 @@ function readBody(req) {
 }
 
 const INDEX = path.join(__dirname, 'public', 'index.html');
+const OFFICE = path.join(__dirname, 'public', 'office.js');
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -1137,6 +1138,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       return fs.createReadStream(INDEX).pipe(res);
+    }
+    if (req.method === 'GET' && url.pathname === '/office.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+      return fs.createReadStream(OFFICE).pipe(res);
     }
     if (req.method === 'GET' && url.pathname === '/stream') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });

@@ -723,7 +723,7 @@ async function install() {
   fs.mkdirSync(path.join(APP, 'public'), { recursive: true });
   // Compare real paths: setup may run from the old app dir, which after the move is reached through the link
   const same = (a, b) => { try { return fs.realpathSync(a) === fs.realpathSync(b); } catch { return sameDir(a, b); } };
-  for (const f of ['server.js', 'statusline.js', 'setup.js', 'public/index.html']) {
+  for (const f of ['server.js', 'statusline.js', 'setup.js', 'public/index.html', 'public/office.js']) {
     const src = path.join(__dirname, f), dst = path.join(APP, f);
     if (!same(src, dst)) fs.copyFileSync(src, dst);
   }

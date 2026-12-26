@@ -48,6 +48,7 @@ test('default install touches no non-Claude file', async (t) => {
   const r = s.run(...INSTALL);
   assert.strictEqual(r.code, 0, r.out);
   assert.match(r.out, /optional: node setup.js install --codex/);
+  for (const f of ['index.html', 'office.js']) assert.ok(fs.existsSync(s.p('.tessera', 'app', 'public', f)), f + ' is installed');
   for (const [f, c] of Object.entries(files)) {
     assert.strictEqual(s.read(f), c, f);
     assert.strictEqual(fs.statSync(s.p(f)).mtimeMs, old.getTime(), f + ' mtime');
